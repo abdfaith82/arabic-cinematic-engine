@@ -83,7 +83,8 @@ class BoardPainter {
             AspectKind.SQUARE -> 0.82f
             AspectKind.WIDE -> 0.62f
         }
-        val zoom = when (plan.config.cameraStyle) {
+        val camStyle = blocks[idx].cameraOverride ?: plan.config.cameraStyle
+        val zoom = when (camStyle) {
             CameraStyle.PUSH -> base + 0.14f * p
             CameraStyle.PULL -> base + 0.14f * (1f - p)
             CameraStyle.LIVING -> base + 0.02f * sin(t * 0.7).toFloat()
@@ -94,6 +95,9 @@ class BoardPainter {
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int, plan: ScenePlan, t: Double) {
+        val tf = Fonts.typeface(plan.config.font)
+        text.typeface = tf
+        bold.typeface = tf
         designW = when (plan.config.aspect) {
             AspectKind.VERTICAL, AspectKind.SQUARE -> 1080f
             AspectKind.WIDE -> 1920f
@@ -107,7 +111,7 @@ class BoardPainter {
         val (cy, zoom) = camera(plan, t)
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
-        if (plan.config.cameraStyle == CameraStyle.ORBIT) {
+        if ((plan.blocks.getOrNull(plan.timeline.segments.indexOfFirst { t >= it.start && t < it.end } + 1)?.cameraOverride ?: plan.config.cameraStyle) == CameraStyle.ORBIT) {
             canvas.rotate((sin(t * 0.35) * 1.1).toFloat())
         }
         canvas.scale(scale * zoom, scale * zoom)
@@ -289,8 +293,11 @@ class BoardPainter {
             fill.alpha = 255
         }
         // transition flash at scene starts
-        if (plan.config.transition == TransitionKind.FLASH) {
+        run {
             for (seg in plan.timeline.segments) {
+                val segTransition = plan.blocks.getOrNull(seg.index + 1)?.transitionOverride
+                    ?: plan.config.transition
+                if (segTransition != TransitionKind.FLASH) continue
                 val dt = t - seg.start
                 if (dt in 0.0..0.28) {
                     fill.color = Color.argb(((1 - dt / 0.28) * 150).toInt(), 255, 255, 255)
@@ -395,7 +402,7 @@ class BoardPainter {
         val fade = if (t < block.revealAt) 0.16f else 0.16f + 0.84f * revealP
         canvas.save()
         val transP = clamp01((t - block.revealAt) / 0.7)
-        when (plan.config.transition) {
+        when (block.transitionOverride ?: plan.config.transition) {
             TransitionKind.SLIDE -> canvas.translate((1f - easeOut(transP)) * 260f, 0f)
             TransitionKind.ZOOM -> {
                 val sc = 0.86f + 0.14f * easeOut(transP)

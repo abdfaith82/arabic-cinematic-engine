@@ -15,7 +15,21 @@ enum class TemplateKind(val label: String, val kicker: String) {
     HISTORY("وثائقي تاريخي", "من التاريخ"),
     TECH("شرح تقني", "شرح مبسّط"),
     PRODUCT("منتج وخدمة", "تعرّف على الخدمة"),
-    STORY("قصة قصيرة", "قصة قصيرة")
+    STORY("قصة قصيرة", "قصة قصيرة"),
+    BIO("سيرة شخصية", "سيرة وحكاية"),
+    NEWS("خبر عاجل وتغطية", "خبر عاجل"),
+    BEFORE_AFTER("مقارنة قبل وبعد", "قبل وبعد"),
+    QA("أسئلة وأجوبة", "سؤال وجواب"),
+    BLACKSMITH("إعلان حدادة وخدمة", "شغل متقن"),
+    KIDS("قصة أطفال", "حكاية للأطفال"),
+    LESSON("درس تعليمي", "درس اليوم"),
+    RECORD("إنجاز ورقم قياسي", "إنجاز يستحق")
+}
+enum class FontKind(val label: String, val asset: String?) {
+    SYSTEM("خط الهاتف", null),
+    KUFI("كوفي", "fonts/NotoKufiArabic-Bold.ttf"),
+    SANS("سانس عربي", "fonts/NotoSansArabic-Bold.ttf"),
+    NASKH("نسخ", "fonts/NotoNaskhArabic-Bold.ttf")
 }
 
 enum class AspectKind(val label: String, val ratioLabel: String) {
@@ -91,6 +105,9 @@ data class CommandConfig(
     val captionPosition: CaptionPosition = CaptionPosition.BOTTOM,
     val captionBackground: Boolean = true,
     val pattern: BackgroundPattern = BackgroundPattern.DOTS,
+    val font: FontKind = FontKind.KUFI,
+    val cleanupVoice: Boolean = true,
+    val batchAllAspects: Boolean = false,
     val fps: Int = 30,
     val bitrateMbps: Int = 8
 ) {
@@ -167,12 +184,20 @@ object CommandParser {
         // Template
         cfg = cfg.copy(
             template = when {
+                listOf("حدادة", "حداد", "أبواب حديد", "ابواب حديد").any { cmd.contains(it) } ->
+                    TemplateKind.BLACKSMITH
+                listOf("خبر عاجل", "تغطية", "عاجل").any { cmd.contains(it) } -> TemplateKind.NEWS
+                listOf("قبل وبعد", "مقارنة", "قارن").any { cmd.contains(it) } -> TemplateKind.BEFORE_AFTER
+                listOf("أسئلة وأجوبة", "اسئلة واجوبة", "سؤال وجواب").any { cmd.contains(it) } -> TemplateKind.QA
+                listOf("سيرة", "قصة حياة", "شخصية").any { cmd.contains(it) } -> TemplateKind.BIO
+                listOf("رقم قياسي", "إنجاز", "انجاز", "حطّم الرقم").any { cmd.contains(it) } -> TemplateKind.RECORD
+                listOf("أطفال", "اطفال").any { cmd.contains(it) } -> TemplateKind.KIDS
+                listOf("درس", "تعليمي", "علّمني", "علمني").any { cmd.contains(it) } -> TemplateKind.LESSON
                 listOf("منتج", "خدمة", "إعلان", "اعلان", "تسويق", "زبائن").any { cmd.contains(it) } ->
                     TemplateKind.PRODUCT
-                listOf("تقني", "شرح", "كيف يعمل", "كيف تشتغل", "تعليمي").any { cmd.contains(it) } ->
+                listOf("تقني", "شرح", "كيف يعمل", "كيف تشتغل").any { cmd.contains(it) } ->
                     TemplateKind.TECH
-                listOf("قصة", "حكاية", "أطفال", "اطفال").any { cmd.contains(it) } ->
-                    TemplateKind.STORY
+                listOf("قصة", "حكاية").any { cmd.contains(it) } -> TemplateKind.STORY
                 else -> TemplateKind.HISTORY
             }
         )
@@ -343,6 +368,19 @@ object CommandParser {
         if (cmd.contains("بلا خلفية ترجمة") || cmd.contains("ترجمة بلا خلفية")) cfg = cfg.copy(captionBackground = false)
         if (cmd.contains("خلفية شبكة")) cfg = cfg.copy(pattern = BackgroundPattern.GRID)
         if (cmd.contains("خلفية نظيفة")) cfg = cfg.copy(pattern = BackgroundPattern.NONE)
+        cfg = cfg.copy(font = when {
+            cmd.contains("خط كوفي") || cmd.contains("خط الكوفي") -> FontKind.KUFI
+            cmd.contains("خط نسخ") || cmd.contains("خط النسخ") -> FontKind.NASKH
+            cmd.contains("خط سانس") || cmd.contains("خط نوتو") -> FontKind.SANS
+            cmd.contains("خط الهاتف") || cmd.contains("خط افتراضي") -> FontKind.SYSTEM
+            else -> cfg.font
+        })
+        if (listOf("نظّف الصوت", "نظف الصوت", "تنقية الصوت", "قص الصمت", "قصّ الصمت").any { cmd.contains(it) })
+            cfg = cfg.copy(cleanupVoice = true)
+        if (listOf("بلا تنقية", "بدون تنقية", "صوت خام").any { cmd.contains(it) })
+            cfg = cfg.copy(cleanupVoice = false)
+        if (listOf("كل المقاسات", "ثلاث مقاسات", "ثلاثة مقاسات", "تصدير دفعات", "دفعة مقاسات").any { cmd.contains(it) })
+            cfg = cfg.copy(batchAllAspects = true)
 
         return cfg
     }
@@ -474,7 +512,7 @@ object TimelineBuilder {
     const val GAP = 0.35
     const val TAIL_DUR = 2.6
 
-    fun build(texts: List<String>, durations: List<Double>): Timeline {
+    fun build(texts: List<String>, durations: List<Double>, pausesAfter: List<Double> = emptyList()): Timeline {
         require(texts.size == durations.size) { "texts/durations size mismatch" }
         val segments = ArrayList<SegmentTiming>()
         var t = INTRO_DUR
@@ -482,7 +520,7 @@ object TimelineBuilder {
             val dur = max(1.2, durations[i])
             val words = distributeWords(texts[i], t, t + dur)
             segments.add(SegmentTiming(i, texts[i], t, t + dur, words))
-            t += dur + GAP
+            t += dur + GAP + (pausesAfter.getOrNull(i) ?: 0.0).coerceIn(0.0, 4.0)
         }
         val endStart = if (segments.isEmpty()) INTRO_DUR else t - GAP + 0.3
         return Timeline(INTRO_DUR, segments, endStart, endStart + TAIL_DUR)
@@ -522,7 +560,9 @@ data class Block(
     val keyword: String,
     val numberValue: Long?,
     val stampText: String?,
-    val stampAt: Double
+    val stampAt: Double,
+    val transitionOverride: TransitionKind? = null,
+    val cameraOverride: CameraStyle? = null
 )
 
 data class ScenePlan(
@@ -544,7 +584,7 @@ data class ScenePlan(
 
 object ScenePlanner {
 
-    fun plan(config: CommandConfig, title: String, timeline: Timeline, brandName: String = "Arab AI Lab", endCardText: String = "صُنع بمحرك الوثائقي العربي", lowerThird: String? = null, watermark: String? = null): ScenePlan {
+    fun plan(config: CommandConfig, title: String, timeline: Timeline, brandName: String = "Arab AI Lab", endCardText: String = "صُنع بمحرك الوثائقي العربي", lowerThird: String? = null, watermark: String? = null, sceneOverrides: List<SceneItem> = emptyList()): ScenePlan {
         val blocks = ArrayList<Block>()
         blocks.add(
             Block(
@@ -587,7 +627,9 @@ object ScenePlanner {
                     heading = headingFor(kind, config.template, i),
                     body = seg.text, keyword = keyword,
                     numberValue = if (kind == BlockKind.COUNTER) number else null,
-                    stampText = stamp, stampAt = stampAt
+                    stampText = stamp, stampAt = stampAt,
+                    transitionOverride = sceneOverrides.getOrNull(i)?.transition,
+                    cameraOverride = sceneOverrides.getOrNull(i)?.camera
                 )
             )
         }
@@ -615,6 +657,14 @@ object ScenePlanner {
                 TemplateKind.TECH -> "الخطوة الأساسية"
                 TemplateKind.PRODUCT -> "المشكلة والحل"
                 TemplateKind.STORY -> "بداية الحكاية"
+                TemplateKind.BIO -> "من حياته"
+                TemplateKind.NEWS -> "آخر التفاصيل"
+                TemplateKind.BEFORE_AFTER -> "المقارنة"
+                TemplateKind.QA -> "الجواب"
+                TemplateKind.BLACKSMITH -> "شغلنا بيتكلم"
+                TemplateKind.KIDS -> "كان يا ما كان"
+                TemplateKind.LESSON -> "النقطة الأساسية"
+                TemplateKind.RECORD -> "لحظة الإنجاز"
             }
             BlockKind.COUNTER -> "الرقم اللي بيحكي"
             BlockKind.MAP -> "الرحلة"
@@ -672,6 +722,9 @@ fun CommandConfig.summaryArabic(): String = buildString {
     stampText?.let { append("، ختم «").append(it).append("»") }
     bigNumber?.let { append("، رقم كبير ").append(it) }
     durationSec?.let { append("، مدة مستهدفة ").append(it).append(" ثانية") }
+    append("، خط ").append(font.label)
+    if (cleanupVoice) append("، تنقية صوت")
+    if (batchAllAspects) append("، كل المقاسات")
     if (!captions) append("، بلا ترجمة")
     if (!voiceEnabled) append("، بلا تعليق")
 }

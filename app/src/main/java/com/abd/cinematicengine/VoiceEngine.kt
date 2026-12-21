@@ -287,6 +287,21 @@ object WavIo {
         return out
     }
 
+    /** Write mono float PCM as 16-bit WAV (cleanup preview). */
+    fun write16(file: File, pcm: FloatArray, sampleRate: Int = 44100) {
+        val dataLen = pcm.size * 2
+        val buf = java.nio.ByteBuffer.allocate(44 + dataLen)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII)); buf.putInt(36 + dataLen)
+        buf.put("WAVEfmt ".toByteArray(Charsets.US_ASCII)); buf.putInt(16)
+        buf.putShort(1); buf.putShort(1); buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2); buf.putShort(2); buf.putShort(16)
+        buf.put("data".toByteArray(Charsets.US_ASCII)); buf.putInt(dataLen)
+        for (v in pcm) buf.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+        file.parentFile?.mkdirs()
+        file.writeBytes(buf.array())
+    }
+
     /** Trim leading/trailing near-silence, keep a small pad. */
     fun trimSilence(pcm: FloatArray, sampleRate: Int): FloatArray {
         if (pcm.isEmpty()) return pcm

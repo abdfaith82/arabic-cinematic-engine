@@ -157,4 +157,74 @@ class EngineTest {
         val d = CommandParser.estimateDuration("جملة متوسطة الطول فيها كلام يكفي لثوانٍ عدة", 1.0f)
         assertTrue(d in 2.2..14.0)
     }
+
+    @Test
+    fun sceneEditorOps() {
+        var scenes = SceneEditor.fromScript("الجملة الأولى فيها كلام كافٍ هنا.\nالجملة الثانية كمان واضحة تماماً.\nالجملة الثالثة أخيرة وخاتمة.")
+        assertEquals(3, scenes.size)
+        scenes = SceneEditor.move(scenes, 2, -1)
+        assertTrue(scenes[1].text.contains("الثالثة"))
+        scenes = SceneEditor.duplicate(scenes, 0)
+        assertEquals(4, scenes.size)
+        scenes = SceneEditor.delete(scenes, 1)
+        assertEquals(3, scenes.size)
+        val split = SceneEditor.split(
+            listOf(SceneItem("هذه جملة طويلة فيها كلمات كثيرة، وبعد الفاصلة كلام آخر يكمل الفكرة بوضوح تام")), 0
+        )
+        assertEquals(2, split.size)
+        val merged = SceneEditor.mergeWithNext(split, 0)
+        assertEquals(1, merged.size)
+        val withPause = listOf(SceneItem("نص", 1.5, TransitionKind.FLASH, CameraStyle.PUSH))
+        assertEquals(withPause, SceneEditor.decode(SceneEditor.encode(withPause)))
+        assertEquals("أ\nب", SceneEditor.toScript(listOf(SceneItem("أ"), SceneItem("ب"))))
+    }
+
+    @Test
+    fun voiceCleanupTrimsSilenceAndNormalizes() {
+        val sr = 44100
+        val pcm = FloatArray(sr * 4)
+        // 1s silence, 1s tone, 1.5s silence, 0.5s tone
+        for (i in sr until sr * 2) pcm[i] = 0.2f * kotlin.math.sin(i * 0.05).toFloat()
+        for (i in (sr * 3.5).toInt() until sr * 4) pcm[i] = 0.2f * kotlin.math.sin(i * 0.05).toFloat()
+        val r = VoiceCleanup.clean(pcm, sr, CleanupSettings(threshold = 0.012f, maxGapSec = 0.4))
+        assertTrue(r.afterSec < r.beforeSec - 1.0)
+        assertTrue(r.removedSilenceSec > 1.0)
+        assertTrue(r.peakAfter > 0.5f)
+        assertTrue(r.peakAfter <= 0.99f)
+        val silent = VoiceCleanup.clean(FloatArray(sr), sr)
+        assertTrue(silent.afterSec <= 1.0)
+    }
+
+    @Test
+    fun batchPlannerOrdersAndDedupes() {
+        val jobs = BatchPlanner.allAspects(AspectKind.SQUARE, false)
+        assertEquals(3, jobs.size)
+        assertEquals(AspectKind.SQUARE, jobs.first().aspect)
+        assertEquals(3, jobs.map { it.aspect }.distinct().size)
+        val two = BatchPlanner.aspectJobs(
+            setOf(AspectKind.VERTICAL, AspectKind.WIDE), AspectKind.VERTICAL, true
+        )
+        assertEquals(2, two.size)
+        assertTrue(two.all { it.quality1080 })
+    }
+
+    @Test
+    fun parsesNewTemplatesFontCleanupBatch() {
+        assertEquals(TemplateKind.BLACKSMITH, CommandParser.parse("إعلان حدادة وخدمة، شرر").template)
+        assertEquals(TemplateKind.NEWS, CommandParser.parse("خبر عاجل وتغطية").template)
+        assertEquals(TemplateKind.KIDS, CommandParser.parse("قصة أطفال عن عصفور").template)
+        assertEquals(TemplateKind.LESSON, CommandParser.parse("درس تعليمي بسيط").template)
+        val cfg = CommandParser.parse("وثائقي تاريخي، خط نسخ، نظّف الصوت، كل المقاسات")
+        assertEquals(FontKind.NASKH, cfg.font)
+        assertTrue(cfg.cleanupVoice)
+        assertTrue(cfg.batchAllAspects)
+        assertFalse(CommandParser.parse("وثائقي، صوت خام").cleanupVoice)
+    }
+
+    @Test
+    fun timelineHonoursScenePauses() {
+        val tl = TimelineBuilder.build(listOf("جملة أولى", "جملة ثانية"), listOf(2.0, 2.0), listOf(1.5, 0.0))
+        val gap = tl.segments[1].start - tl.segments[0].end
+        assertTrue(gap > 1.8)
+    }
 }

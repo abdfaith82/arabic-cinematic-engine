@@ -16,6 +16,8 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.view.WindowManager
+import android.media.MediaPlayer
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -82,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -95,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var voiceEngine: VoiceEngine
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
         voiceEngine = VoiceEngine(this)
         createNotificationChannel()
         setContent {
@@ -141,7 +145,7 @@ class MainActivity : ComponentActivity() {
     companion object { private const val CHANNEL_ID = "render"; private const val NOTIF_ID = 42 }
 }
 
-private enum class Screen { CREATE, VIDEOS, PROJECTS, HELP }
+private enum class Screen { CREATE, SCENES, VIDEOS, PROJECTS, HELP }
 private enum class NarrationSource(val label: String) {
     TTS("صوت الهاتف"), IMPORT("ملف صوتي"), RECORD("تسجيل صوتي"), NONE("بلا تعليق")
 }
@@ -212,6 +216,24 @@ private fun AppRoot(
     var endCardText by remember { mutableStateOf(prefs.getString("endCardText", "صُنع بمحرك الوثائقي العربي") ?: "صُنع بمحرك الوثائقي العربي") }
     var lowerThird by remember { mutableStateOf(prefs.getString("lowerThird", "") ?: "") }
     var watermark by remember { mutableStateOf(prefs.getString("watermark", "") ?: "") }
+    var scenes by remember {
+        mutableStateOf(
+            SceneEditor.decode(prefs.getString("scenes", "") ?: "")
+                .ifEmpty { SceneEditor.fromScript(script) }
+        )
+    }
+    var fontKind by remember {
+        mutableStateOf(FontKind.values().firstOrNull { it.name == prefs.getString("fontKind", "") } ?: FontKind.KUFI)
+    }
+    var cleanupEnabled by remember { mutableStateOf(prefs.getBoolean("cleanup", true)) }
+    var cleanupThreshold by remember { mutableFloatStateOf(prefs.getFloat("cleanupThreshold", 0.012f)) }
+    var cleanupMaxGap by remember { mutableFloatStateOf(prefs.getFloat("cleanupMaxGap", 0.45f)) }
+    var cleanupStats by remember { mutableStateOf("") }
+    var batchAspects by remember { mutableStateOf<Set<AspectKind>>(emptySet()) }
+    fun setScenes(list: List<SceneItem>) {
+        scenes = list
+        script = SceneEditor.toScript(list)
+    }
 
     var rendering by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -239,13 +261,16 @@ private fun AppRoot(
         voiceCharacter = character, sfxIntensity = sfxIntensity, grain = grain,
         vignette = vignette, lightLeak = lightLeak, captionSize = captionSize,
         captionPosition = captionPosition, captionBackground = captionBackground,
-        pattern = pattern,
+        pattern = pattern, font = fontKind, cleanupVoice = cleanupEnabled,
+        batchAllAspects = batchAspects.size > 1,
         fps = preset?.fps ?: 30, bitrateMbps = preset?.bitrateMbps ?: if (quality1080) 10 else 7
     )
     fun settingsString(): String = listOf(
         "aspect=${aspect.name}", "grade=${grade.name}", "particles=${particles.name}",
         "transition=${transition.name}", "camera=${cameraStyle.name}", "mood=${musicMood.name}",
-        "character=${character.name}", "quality1080=$quality1080", "captions=$captionsOn"
+        "character=${character.name}", "quality1080=$quality1080", "captions=$captionsOn",
+        "font=${fontKind.name}", "cleanup=$cleanupEnabled",
+        "scenes=" + SceneEditor.encode(scenes).replace("\n", "~")
     ).joinToString(";")
     fun applySettings(raw: String) {
         val map = raw.split(";").mapNotNull {
@@ -261,6 +286,12 @@ private fun AppRoot(
         enumOf(VoiceCharacter.values(), map["character"])?.let { character = it; rate = it.rate; pitch = it.pitch }
         map["quality1080"]?.let { quality1080 = it == "true" }
         map["captions"]?.let { captionsOn = it == "true" }
+        enumOf(FontKind.values(), map["font"])?.let { fontKind = it }
+        map["cleanup"]?.let { cleanupEnabled = it == "true" }
+        map["scenes"]?.let { raw ->
+            val decoded = SceneEditor.decode(raw.replace("~", "\n"))
+            if (decoded.isNotEmpty()) setScenes(decoded)
+        }
     }
     fun saveProjects(list: List<ProjectData>) {
         projects = list.sortedByDescending { it.updatedAt }
@@ -276,6 +307,8 @@ private fun AppRoot(
         sfxIntensity = c.sfxIntensity; grain = c.grain
         captionSize = c.captionSize; captionPosition = c.captionPosition
         captionBackground = c.captionBackground; pattern = c.pattern
+        fontKind = c.font; cleanupEnabled = c.cleanupVoice
+        if (c.batchAllAspects) batchAspects = AspectKind.values().toSet()
         if (!c.voiceEnabled) narration = NarrationSource.NONE
         else if (narration == NarrationSource.NONE) narration = NarrationSource.TTS
         if (!c.title.isNullOrEmpty()) title = c.title
@@ -285,7 +318,17 @@ private fun AppRoot(
             .putString("script", script).putString("brandName", brandName)
             .putString("endCardText", endCardText).putString("lowerThird", lowerThird)
             .putString("watermark", watermark).putString("voiceName", selectedVoiceName)
-            .putString("favVoices", favoriteVoices.joinToString("\n")).apply()
+            .putString("favVoices", favoriteVoices.joinToString("\n"))
+            .putString("scenes", SceneEditor.encode(scenes))
+            .putString("fontKind", fontKind.name)
+            .putBoolean("cleanup", cleanupEnabled)
+            .putFloat("cleanupThreshold", cleanupThreshold)
+            .putFloat("cleanupMaxGap", cleanupMaxGap).apply()
+    }
+    LaunchedEffect(script) {
+        if (script != SceneEditor.toScript(scenes)) {
+            scenes = SceneEditor.fromScript(script)
+        }
     }
     LaunchedEffect(Unit) {
         arabicAvailable = voiceEngine.init()
@@ -345,17 +388,21 @@ private fun AppRoot(
     fun refreshVideos() { videos = VideoStore.listVideos(context) }
 
     fun buildPreview() {
-        val segments = CommandParser.splitScript(script)
+        val segments = scenes.map { it.text.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { CommandParser.splitScript(script) }
         if (segments.isEmpty()) { errorText = "اكتب نص التعليق أولاً لتشوف المعاينة."; return }
         errorText = null
         scope.launch {
             try {
                 val bmp = withContext(Dispatchers.Default) {
                     val durations = segments.map { CommandParser.estimateDuration(it, rate) }
-                    val timeline = TimelineBuilder.build(segments, durations)
+                    val timeline = TimelineBuilder.build(
+                        segments, durations, scenes.map { it.pauseAfterSec }
+                    )
                     val plan = ScenePlanner.plan(
                         currentConfig(), title.ifBlank { "فيديو وثائقي" }, timeline,
-                        brandName, endCardText, lowerThird.ifBlank { null }, watermark.ifBlank { null }
+                        brandName, endCardText, lowerThird.ifBlank { null }, watermark.ifBlank { null },
+                        sceneOverrides = scenes
                     )
                     val cols = 3
                     val rows = (plan.blocks.size + cols - 1) / cols
@@ -384,9 +431,56 @@ private fun AppRoot(
         }
     }
 
-    fun startRender() {
+    fun previewCleanup() {
         errorText = null
-        val segments = CommandParser.splitScript(script)
+        if (narration != NarrationSource.IMPORT && narration != NarrationSource.RECORD) {
+            cleanupStats = "معاينة التنقية لصوتك المستورد أو المسجّل. صوت الهاتف بينقّى تلقائياً وقت الإخراج إذا فعّلت التنقية."
+            return
+        }
+        if (narration == NarrationSource.IMPORT && importedAudioUri == null) {
+            errorText = "اختر ملف التعليق أولاً لمعاينة التنقية."; return
+        }
+        if (narration == NarrationSource.RECORD && (recordedFile == null || !recordedFile!!.exists())) {
+            errorText = "سجّل صوتك أولاً لمعاينة التنقية."; return
+        }
+        scope.launch {
+            try {
+                cleanupStats = "عم ننقّي ونجهّز المعاينة..."
+                val result = withContext(Dispatchers.IO) {
+                    val pcm = if (narration == NarrationSource.IMPORT)
+                        AudioImport.decodeUri(context, importedAudioUri!!)
+                    else AudioImport.decodeFile(recordedFile!!)
+                    VoiceCleanup.clean(
+                        pcm, 44100,
+                        CleanupSettings(cleanupThreshold, cleanupMaxGap.toDouble())
+                    )
+                }
+                val f = File(context.cacheDir, "cleanup-preview.wav")
+                withContext(Dispatchers.IO) { WavIo.write16(f, result.pcm) }
+                cleanupStats = "قبل ${String.format("%.1f", result.beforeSec)} ثانية، " +
+                    "بعد ${String.format("%.1f", result.afterSec)} ثانية، " +
+                    "انقصّ ${String.format("%.1f", result.removedSilenceSec)} ثانية صمت. عم نشغّل المعاينة..."
+                withContext(Dispatchers.Main) {
+                    try {
+                        MediaPlayer().apply {
+                            setDataSource(f.absolutePath)
+                            setOnCompletionListener { it.release() }
+                            prepare(); start()
+                        }
+                    } catch (e: Exception) {
+                        cleanupStats += " تعذّر تشغيل المعاينة: ${e.message}"
+                    }
+                }
+            } catch (e: Exception) {
+                errorText = "تعذّرت معاينة التنقية: ${e.message}"
+            }
+        }
+    }
+
+    fun startRender(batch: Boolean = false) {
+        errorText = null
+        val segments = scenes.map { it.text.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { CommandParser.splitScript(script) }
         if (segments.isEmpty()) {
             errorText = "اكتب نص التعليق أولاً، جملة أو أكثر، وبعدها اضغط إخراج الفيديو."
             return
@@ -426,9 +520,18 @@ private fun AppRoot(
                             progress = 0.22f * done / total
                             notifyProgress(phase, progress)
                         }
-                        durations = audios.map { it.durationSec }
-                        val tl0 = TimelineBuilder.build(segments, durations)
-                        voicePlaced = audios.mapIndexed { i, a -> tl0.segments[i].start to a.pcm }
+                        val cleanedAudios = if (cleanupEnabled) audios.map { a ->
+                            val r = VoiceCleanup.clean(
+                                a.pcm, 44100,
+                                CleanupSettings(cleanupThreshold, cleanupMaxGap.toDouble())
+                            )
+                            VoiceEngine.SegmentAudio(r.pcm, r.pcm.size / 44100.0)
+                        } else audios
+                        durations = cleanedAudios.map { it.durationSec }
+                        val tl0 = TimelineBuilder.build(
+                            segments, durations, scenes.map { it.pauseAfterSec }
+                        )
+                        voicePlaced = cleanedAudios.mapIndexed { i, a -> tl0.segments[i].start to a.pcm }
                     }
                     NarrationSource.IMPORT, NarrationSource.RECORD -> {
                         phase = "عم نقرأ صوتك ونوزّعه على المشاهد..."; notifyProgress(phase, 0.05f)
@@ -436,12 +539,22 @@ private fun AppRoot(
                             if (narration == NarrationSource.IMPORT) AudioImport.decodeUri(context, importedAudioUri!!)
                             else AudioImport.decodeFile(recordedFile!!)
                         }
-                        singleVoicePcm = pcm
-                        val totalVoice = pcm.size / 44100.0
+                        val finalPcm = if (cleanupEnabled) {
+                            val r = VoiceCleanup.clean(
+                                pcm, 44100,
+                                CleanupSettings(cleanupThreshold, cleanupMaxGap.toDouble())
+                            )
+                            cleanupStats = "تنقية: من ${String.format("%.1f", r.beforeSec)} إلى " +
+                                "${String.format("%.1f", r.afterSec)} ثانية، انقصّ " +
+                                "${String.format("%.1f", r.removedSilenceSec)} ثانية صمت."
+                            r.pcm
+                        } else pcm
+                        singleVoicePcm = finalPcm
+                        val totalVoice = finalPcm.size / 44100.0
                         val weights = segments.map { it.length + 8.0 }
                         val sumW = weights.sum()
                         durations = weights.map { maxOf(1.4, totalVoice * it / sumW) }
-                        voicePlaced = listOf(TimelineBuilder.INTRO_DUR to pcm)
+                        voicePlaced = listOf(TimelineBuilder.INTRO_DUR to finalPcm)
                     }
                     NarrationSource.NONE -> {
                         durations = segments.map { CommandParser.estimateDuration(it, rate) }
@@ -449,10 +562,13 @@ private fun AppRoot(
                     }
                 }
                 if (cancelFlag.get()) throw RenderCancelledException()
-                val timeline = TimelineBuilder.build(segments, durations)
+                val timeline = TimelineBuilder.build(
+                    segments, durations, scenes.map { it.pauseAfterSec }
+                )
                 val plan = ScenePlanner.plan(
                     config, finalTitle, timeline, brandName, endCardText,
-                    lowerThird.ifBlank { null }, watermark.ifBlank { null }
+                    lowerThird.ifBlank { null }, watermark.ifBlank { null },
+                    sceneOverrides = scenes
                 )
                 val musicPcm = if (musicUri != null) {
                     phase = "عم نقرأ الموسيقى المستوردة..."
@@ -466,40 +582,63 @@ private fun AppRoot(
                         musicVolume = musicVolume, duckUnderVoice = duckMusic
                     )
                 }
-                val outFile = VideoStore.newVideoFile(context, finalTitle)
-                val (w, h) = config.outputSize()
-                phase = "عم نرسم الفيديو ونخرجه، خلي التطبيق مفتوح..."
-                withContext(Dispatchers.Default) {
-                    VideoRenderer.render(
-                        plan, pcm, outFile, w, h,
-                        onProgress = { p ->
-                            progress = 0.25f + 0.75f * p
-                            if ((p * 100).toInt() % 10 == 0) notifyProgress("عم نخرج الفيديو: ${(p * 100).toInt()}%", progress)
-                        },
-                        isCancelled = { cancelFlag.get() },
-                        fps = config.fps, bitrateMbps = config.bitrateMbps,
-                        photoBitmap = photoBitmap
+                val jobs = if (batch) BatchPlanner.aspectJobs(
+                    batchAspects.ifEmpty { AspectKind.values().toSet() }, aspect, quality1080
+                ) else listOf(BatchJob("مقاس واحد", aspect, "", quality1080))
+                val outputs = ArrayList<File>()
+                for ((jobIndex, job) in jobs.withIndex()) {
+                    if (cancelFlag.get()) throw RenderCancelledException()
+                    val jobConfig = if (batch) config.copy(
+                        aspect = job.aspect, quality1080 = job.quality1080, preset = null
+                    ) else config
+                    val jobPlan = if (batch) ScenePlanner.plan(
+                        jobConfig, finalTitle, timeline, brandName, endCardText,
+                        lowerThird.ifBlank { null }, watermark.ifBlank { null },
+                        sceneOverrides = scenes
+                    ) else plan
+                    val outFile = VideoStore.newVideoFile(
+                        context,
+                        if (batch) "$finalTitle ${job.suffixArabic}" else finalTitle
                     )
+                    val (w, h) = jobConfig.outputSize()
+                    phase = if (batch)
+                        "دفعة ${jobIndex + 1} من ${jobs.size}: ${job.label}، خلي التطبيق مفتوح..."
+                    else "عم نرسم الفيديو ونخرجه، خلي التطبيق مفتوح..."
+                    withContext(Dispatchers.Default) {
+                        VideoRenderer.render(
+                            jobPlan, pcm, outFile, w, h,
+                            onProgress = { p ->
+                                progress = 0.25f + 0.75f * ((jobIndex + p) / jobs.size)
+                                notifyProgress(phase, progress)
+                            },
+                            isCancelled = { cancelFlag.get() },
+                            fps = jobConfig.fps, bitrateMbps = jobConfig.bitrateMbps,
+                            photoBitmap = photoBitmap
+                        )
+                    }
+                    try {
+                        VideoMeta.srtFile(outFile).writeText(SubtitleBuilder.srt(timeline))
+                        val cover = withContext(Dispatchers.Default) {
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            BoardPainter().apply { this.photoBitmap = photoBitmap }
+                                .draw(Canvas(bmp), w, h, jobPlan, 1.4)
+                            bmp
+                        }
+                        FileOutputStream(VideoMeta.coverFile(outFile)).use {
+                            cover.compress(Bitmap.CompressFormat.PNG, 100, it)
+                        }
+                    } catch (e: Exception) {}
+                    VideoStore.publishToMovies(context, outFile)
+                    outputs.add(outFile)
+                    refreshVideos()
                 }
-                // sidecars: SRT + cover PNG
-                try {
-                    VideoMeta.srtFile(outFile).writeText(SubtitleBuilder.srt(timeline))
-                    val cover = withContext(Dispatchers.Default) {
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        BoardPainter().apply { this.photoBitmap = photoBitmap }
-                            .draw(Canvas(bmp), w, h, plan, 1.4)
-                        bmp
-                    }
-                    FileOutputStream(VideoMeta.coverFile(outFile)).use {
-                        cover.compress(Bitmap.CompressFormat.PNG, 100, it)
-                    }
-                } catch (e: Exception) {}
-                VideoStore.publishToMovies(context, outFile)
-                refreshVideos()
-                phase = "خلص الفيديو مع ترجمة SRT وغلاف، بتلاقيه بالمشغّل داخل التطبيق وبمجلد الأفلام."
+                phase = if (batch)
+                    "خلصت الدفعة: ${outputs.size} فيديوهات (${jobs.joinToString("، ") { it.label }}) مع SRT وغلاف لكل واحد، بتلاقيهم بفيديوهاتي وبمجلد الأفلام."
+                else "خلص الفيديو مع ترجمة SRT وغلاف، بتلاقيه بالمشغّل داخل التطبيق وبمجلد الأفلام."
+                if (cleanupStats.isNotEmpty()) phase += " $cleanupStats"
                 progress = 1f
-                Toast.makeText(context, "خلص الفيديو", Toast.LENGTH_LONG).show()
-                playerFile = outFile
+                Toast.makeText(context, "خلص الإخراج", Toast.LENGTH_LONG).show()
+                playerFile = outputs.firstOrNull()
             } catch (e: RenderCancelledException) {
                 phase = "أُلغي الإخراج. فيك تعدّل وترجع تخرج وقت ما بدك."
             } catch (e: Exception) {
@@ -530,6 +669,8 @@ private fun AppRoot(
             NavigationBar {
                 NavigationBarItem(selected = screen == Screen.CREATE, onClick = { screen = Screen.CREATE },
                     icon = { Text("＋", fontSize = 20.sp) }, label = { Text("إنشاء") })
+                NavigationBarItem(selected = screen == Screen.SCENES, onClick = { screen = Screen.SCENES },
+                    icon = { Text("☰", fontSize = 18.sp) }, label = { Text("المشاهد") })
                 NavigationBarItem(selected = screen == Screen.VIDEOS, onClick = { refreshVideos(); screen = Screen.VIDEOS },
                     icon = { Text("▶", fontSize = 18.sp) }, label = { Text("فيديوهاتي") })
                 NavigationBarItem(selected = screen == Screen.PROJECTS, onClick = { screen = Screen.PROJECTS },
@@ -605,9 +746,27 @@ private fun AppRoot(
                     endCardText = endCardText, onEndCardText = { endCardText = it },
                     lowerThird = lowerThird, onLowerThird = { lowerThird = it },
                     watermark = watermark, onWatermark = { watermark = it },
+                    fontKind = fontKind, onFontKind = { fontKind = it },
+                    cleanupEnabled = cleanupEnabled, onCleanupEnabled = { cleanupEnabled = it },
+                    cleanupThreshold = cleanupThreshold, onCleanupThreshold = { cleanupThreshold = it },
+                    cleanupMaxGap = cleanupMaxGap, onCleanupMaxGap = { cleanupMaxGap = it },
+                    cleanupStats = cleanupStats, onCleanupPreview = { previewCleanup() },
+                    batchAspects = batchAspects,
+                    onToggleBatchAspect = { a ->
+                        batchAspects = if (a in batchAspects) batchAspects - a else batchAspects + a
+                    },
+                    onAiScript = { generated -> script = generated },
                     rendering = rendering, progress = progress, phase = phase, errorText = errorText,
                     onPreview = { buildPreview() },
-                    onRender = { startRender() }, onCancel = { cancelFlag.set(true) }
+                    onRender = { startRender(false) },
+                    onBatchRender = { startRender(true) },
+                    onCancel = { cancelFlag.set(true) }
+                )
+                Screen.SCENES -> ScenesScreen(
+                    scenes = scenes,
+                    onChange = { setScenes(it) },
+                    onPreview = { buildPreview() },
+                    onCreate = { screen = Screen.CREATE }
                 )
                 Screen.VIDEOS -> VideosScreen(
                     videos = videos,
@@ -729,8 +888,15 @@ private fun CreateScreen(
     endCardText: String, onEndCardText: (String) -> Unit,
     lowerThird: String, onLowerThird: (String) -> Unit,
     watermark: String, onWatermark: (String) -> Unit,
+    fontKind: FontKind, onFontKind: (FontKind) -> Unit,
+    cleanupEnabled: Boolean, onCleanupEnabled: (Boolean) -> Unit,
+    cleanupThreshold: Float, onCleanupThreshold: (Float) -> Unit,
+    cleanupMaxGap: Float, onCleanupMaxGap: (Float) -> Unit,
+    cleanupStats: String, onCleanupPreview: () -> Unit,
+    batchAspects: Set<AspectKind>, onToggleBatchAspect: (AspectKind) -> Unit,
+    onAiScript: (String) -> Unit,
     rendering: Boolean, progress: Float, phase: String, errorText: String?,
-    onPreview: () -> Unit, onRender: () -> Unit, onCancel: () -> Unit
+    onPreview: () -> Unit, onRender: () -> Unit, onBatchRender: () -> Unit, onCancel: () -> Unit
 ) {
     val context = LocalContext.current
     Column(
@@ -739,7 +905,7 @@ private fun CreateScreen(
     ) {
         Text("محرك الوثائقي العربي", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(
-            "الإصدار 1.1: أصوات أكثر، مشغّل داخل التطبيق، مؤثرات وإعدادات احترافية. اكتب أمرك ونصك وهو يخرج الفيديو على هاتفك.",
+            "الإصدار 1.2: محرّر مشاهد، تنقية صوت وقصّ صمت، قوالب وخطوط أكثر، وتصدير كل المقاسات دفعة وحدة. اكتب أمرك ونصك وهو يخرج الفيديو على هاتفك.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -927,6 +1093,63 @@ private fun CreateScreen(
             Text("مع كل فيديو بيطلع ملف ترجمة SRT وغلاف PNG جنبه، وبيتشاركوا من المشغّل.", color = Color(0xFFA8B2CD), fontSize = 13.sp)
         }
 
+        SectionCard("الخط العربي") {
+            ChipRow(FontKind.values().map { it to it.label }, fontKind, onFontKind)
+            AndroidView(
+                factory = { ctx -> TextView(ctx).apply { textSize = 24f; setTextColor(0xFFF2F5FA.toInt()) } },
+                update = { tv ->
+                    tv.typeface = Fonts.typeface(fontKind)
+                    tv.text = "عنوان تجريبي: اليوم اللي غلبت فيه الآلة بطل العالم 1997"
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("خطوط Noto عربية مرخّصة OFL ومدمجة بالتطبيق، وبتتطبق على العنوان والمشاهد والترجمة. فيك تطلبها بالأمر: خط كوفي، خط نسخ، خط سانس.", color = Color(0xFFA8B2CD), fontSize = 12.sp)
+        }
+
+        SectionCard("تنقية الصوت وقصّ الصمت") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("فعّل التنقية وقت الإخراج")
+                Switch(checked = cleanupEnabled, onCheckedChange = onCleanupEnabled)
+            }
+            Text("حساسية الصمت: ${String.format("%.3f", cleanupThreshold)}، أعلى يعني قصّ أكثر")
+            Slider(value = cleanupThreshold, onValueChange = onCleanupThreshold, valueRange = 0.004f..0.05f)
+            Text("أطول صمت بيضل بين الجمل: ${String.format("%.2f", cleanupMaxGap)} ثانية")
+            Slider(value = cleanupMaxGap, onValueChange = onCleanupMaxGap, valueRange = 0.15f..1.2f)
+            OutlinedButton(onClick = onCleanupPreview, modifier = Modifier.fillMaxWidth()) {
+                Text("معاينة التنقية بصوتي المستورد أو المسجّل")
+            }
+            if (cleanupStats.isNotEmpty()) Text(cleanupStats, color = Color(0xFFA8B2CD), fontSize = 13.sp)
+            Text("تنقية خفيفة: قصّ صمت، خفض ضجيج وهدير، رفع مستوى وضغط ناعم. مو تنقية استوديو ذكية: الصدى والضجيج القوي بيضلوا.", color = Color(0xFFA8B2CD), fontSize = 12.sp)
+        }
+
+        SectionCard("تصدير دفعات متعدد المقاسات") {
+            Text("اختر المقاسات، وبيخرج نفس المشروع بكل مقاس ورا بعضه مع SRT وغلاف لكل فيديو.", color = Color(0xFFA8B2CD), fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (a in AspectKind.values()) {
+                    FilterChip(
+                        selected = a in batchAspects,
+                        onClick = { onToggleBatchAspect(a) },
+                        label = { Text("${a.label} ${a.ratioLabel}") }
+                    )
+                }
+            }
+            if (!rendering) {
+                OutlinedButton(
+                    onClick = onBatchRender, modifier = Modifier.fillMaxWidth().height(54.dp),
+                    enabled = batchAspects.isNotEmpty()
+                ) {
+                    Text(
+                        if (batchAspects.isEmpty()) "اختر مقاساً واحداً على الأقل للدفعة"
+                        else "إخراج دفعة: ${batchAspects.size} مقاسات",
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Text("الدفعة بتاخد وقت أطول، بلّش بجودة 720. فيك تلغي بين المقاسات بزر الإلغاء.", color = Color(0xFFA8B2CD), fontSize = 12.sp)
+        }
+
+        AiByokSection(currentScript = script, onAiScript = onAiScript)
+
         SectionCard("هوية القناة") {
             OutlinedTextField(value = brandName, onValueChange = onBrandName, label = { Text("اسم القناة ببطاقة النهاية") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -1066,7 +1289,8 @@ private fun HelpScreen(onExample: (String) -> Unit) {
                 "الانتقال (تلاشي/انزلاق/تكبير/وميض)، الكاميرا (دفع للداخل/سحب للخارج/ثبات حي)، " +
                 "الموسيقى (حماسية/هادئة/تقنية/قصصية/بلا موسيقى)، شخصية الصوت " +
                 "(وثائقي عميق/أخباري/حماسي/هادئ/قصصي/سريع للريلز)، مؤثرات أكثر أو خفيفة، " +
-                "حجم الترجمة وموضعها، والجودة.\n\n" +
+                "حجم الترجمة وموضعها، والجودة، والخط (خط كوفي/خط نسخ/خط سانس)، " +
+                "وتنقية الصوت (نظّف الصوت/قص الصمت/صوت خام)، وكل المقاسات للدفعات.\n\n" +
                 "نص التعليق جملة بكل سطر. الأصوات من هاتفك كلها معروضة عربي أولاً، " +
                 "وفيك تستورد تعليقاً أو تسجّل صوتك أو تستورد موسيقى وصورة خاصة.",
             fontSize = 15.sp
@@ -1084,6 +1308,14 @@ private fun HelpScreen(onExample: (String) -> Unit) {
                 }
             }
         }
+        Text("المشاهد والتنقية والدفعات", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(
+            "تبويب المشاهد بيقسّم نصك لمشاهد: عدّل كل مشهد، حرّكه فوق وتحت، انسخه، اقسمه، ادمجه، " +
+                "احذفه، حدّد وقفة بعده وانتقاله وكاميرته، وكل شي بينحفظ بالمشروع. " +
+                "تنقية الصوت بتقصّ الصمت وبتخفف الضجيج لصوتك المستورد أو المسجّل مع معاينة قبل الإخراج. " +
+                "وتصدير الدفعات بيخرج عمودي ومربع وأفقي ورا بعضهم مع SRT وغلاف لكل واحد.",
+            fontSize = 15.sp
+        )
         Text("المشغّل والمشاريع", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Text(
             "فيديوهاتي فيها مصغرات ومدد، والتشغيل داخل التطبيق مع تقديم وسرعة وتكرار وكتم وملء شاشة واستئناف. " +
@@ -1092,10 +1324,223 @@ private fun HelpScreen(onExample: (String) -> Unit) {
         )
         Text("حدود صريحة وخطوات جاية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Text(
-            "الأصوات السحابية الطبيعية واستنساخ الصوت وكتابة السكربت بالذكاء ووسائط المخزون " +
-                "بتحتاج مفتاحاً أو اشتراكاً مدفوعاً، فهي خارطة طريق اختيارية بمفتاحك أنت، مو وعد مجاني. " +
-                "المحرك الحالي بيشتغل دون إنترنت وما بيخترع حقائق.",
+            "الأصوات السحابية الطبيعية واستنساخ الصوت ووسائط المخزون بتحتاج اشتراكاً مدفوعاً، " +
+                "فهي خارطة طريق لاحقة مو وعد مجاني. كتابة السكربت والترجمة بمفتاحك أنت صارت اختيارية " +
+                "بقسم الذكاء بمفتاحي، والمحرك الأساسي بيشتغل دون إنترنت وما بيخترع حقائق.",
             fontSize = 15.sp
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScenesScreen(
+    scenes: List<SceneItem>,
+    onChange: (List<SceneItem>) -> Unit,
+    onPreview: () -> Unit,
+    onCreate: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("المشاهد", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "نصك مقسّم مشاهد. عدّل كل مشهد وحرّكه وانسخه واقسمه وادمجه، " +
+                "وحدّد وقفة وانتقال وكاميرا لكل مشهد. كل تعديل بينعكس على نص التعليق وبينحفظ بالمشروع.",
+            color = Color(0xFFA8B2CD), fontSize = 14.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onChange(SceneEditor.add(scenes)) }) { Text("＋ مشهد") }
+            OutlinedButton(onClick = onPreview) { Text("معاينة لقطات") }
+            OutlinedButton(onClick = onCreate) { Text("رجوع للإنشاء") }
+        }
+        if (scenes.isEmpty()) Text("لسا ما في مشاهد. اكتب نص التعليق بشاشة إنشاء أولاً.", color = Color(0xFFA8B2CD))
+        scenes.forEachIndexed { index, scene ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("مشهد ${index + 1}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Row {
+                            TextButton(onClick = { onChange(SceneEditor.move(scenes, index, -1)) }) { Text("↑") }
+                            TextButton(onClick = { onChange(SceneEditor.move(scenes, index, 1)) }) { Text("↓") }
+                            TextButton(onClick = { onChange(SceneEditor.duplicate(scenes, index)) }) { Text("انسخ") }
+                            TextButton(onClick = { onChange(SceneEditor.delete(scenes, index)) }) { Text("حذف") }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = scene.text,
+                        onValueChange = { v ->
+                            onChange(scenes.mapIndexed { i, sc -> if (i == index) sc.copy(text = v) else sc })
+                        },
+                        label = { Text("جملة المشهد") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 2
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onChange(SceneEditor.split(scenes, index)) }) { Text("اقسم") }
+                        OutlinedButton(
+                            onClick = { onChange(SceneEditor.mergeWithNext(scenes, index)) },
+                            enabled = index < scenes.lastIndex
+                        ) { Text("ادمج مع اللي بعده") }
+                    }
+                    Text("وقفة بعد المشهد: ${String.format("%.1f", scene.pauseAfterSec)} ثانية", fontSize = 13.sp)
+                    Slider(
+                        value = scene.pauseAfterSec.toFloat(),
+                        onValueChange = { v ->
+                            onChange(scenes.mapIndexed { i, sc ->
+                                if (i == index) sc.copy(pauseAfterSec = v.toDouble()) else sc
+                            })
+                        },
+                        valueRange = 0f..3f
+                    )
+                    Text("انتقال هالمشهد", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    ChipRow(
+                        listOf<Pair<TransitionKind?, String>>(null to "عام") +
+                            TransitionKind.values().map { it to it.label },
+                        scene.transition
+                    ) { v ->
+                        onChange(scenes.mapIndexed { i, sc -> if (i == index) sc.copy(transition = v) else sc })
+                    }
+                    Text("كاميرا هالمشهد", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    ChipRow(
+                        listOf<Pair<CameraStyle?, String>>(null to "عامة") +
+                            CameraStyle.values().map { it to it.label },
+                        scene.camera
+                    ) { v ->
+                        onChange(scenes.mapIndexed { i, sc -> if (i == index) sc.copy(camera = v) else sc })
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AiByokSection(currentScript: String, onAiScript: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("byok-ui", Context.MODE_PRIVATE) }
+    var provider by remember {
+        mutableStateOf(
+            AiProvider.values().firstOrNull { it.name == prefs.getString("provider", "") }
+                ?: AiProvider.OPENROUTER
+        )
+    }
+    var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
+    var keyInput by remember { mutableStateOf("") }
+    var hasKey by remember { mutableStateOf(KeyVault.has(context)) }
+    var idea by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    fun runAi(prompt: String, applyToScript: Boolean) {
+        val key = KeyVault.load(context)
+        if (key.isNullOrBlank()) {
+            status = "حط مفتاحك أولاً واضغط حفظ المفتاح مشفّراً."
+            return
+        }
+        busy = true
+        status = "عم نتواصل مع ${provider.label}..."
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    AiScript.complete(provider, key, model, prompt)
+                }
+                if (applyToScript) {
+                    onAiScript(text)
+                    status = "انحط النص الجديد بخانة التعليق. راجعه وعدّله قبل الإخراج، وتأكد من حقائقه."
+                } else {
+                    status = "الاتصال شغال. رد المزوّد: ${text.take(120)}"
+                }
+            } catch (e: Exception) {
+                status = "تعذّر الاتصال: ${e.message}. تأكد من المفتاح والموديل والإنترنت."
+            } finally { busy = false }
+        }
+    }
+
+    SectionCard("الذكاء بمفتاحي، اختياري") {
+        Text(
+            "إذا عندك مفتاح OpenRouter أو Gemini، حطّه هون لكتابة مسودة سكربت أو ترجمة نصك. " +
+                "المفتاح بينحفظ مشفّراً على هاتفك بس، وما بيطلع بالمشاريع ولا بالمشاركة. " +
+                "النص اللي بتبعته بيروح للمزوّد اللي اخترته وبيكلف من حسابك عنده. " +
+                "المحرك الأساسي بيشتغل دون إنترنت ودون مفتاح.",
+            color = Color(0xFFA8B2CD), fontSize = 13.sp
+        )
+        ChipRow(AiProvider.values().map { it to it.label }, provider) {
+            provider = it
+            prefs.edit().putString("provider", it.name).apply()
+        }
+        OutlinedTextField(
+            value = model, onValueChange = {
+                model = it
+                prefs.edit().putString("model", it).apply()
+            },
+            label = { Text("الموديل، فاضي يعني ${provider.defaultModel}") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true
+        )
+        if (hasKey) {
+            Text("عندك مفتاح محفوظ مشفّراً: ${KeyVault.maskedHint(context)}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { runAi("رد بكلمة: جاهز", false) }, enabled = !busy) {
+                    Text("اختبر الاتصال")
+                }
+                OutlinedButton(onClick = {
+                    KeyVault.clear(context); hasKey = false; status = "انحذف المفتاح من الهاتف."
+                }) { Text("احذف المفتاح") }
+            }
+        } else {
+            OutlinedTextField(
+                value = keyInput, onValueChange = { keyInput = it },
+                label = { Text("مفتاح API تبعك، بينحفظ مشفّراً") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            Button(
+                onClick = {
+                    if (keyInput.isBlank()) status = "الصق المفتاح أولاً."
+                    else {
+                        try {
+                            KeyVault.save(context, keyInput.trim())
+                            keyInput = ""; hasKey = true
+                            status = "انحفظ المفتاح مشفّراً على هاتفك."
+                        } catch (e: Exception) {
+                            status = "تعذّر حفظ المفتاح مشفّراً: ${e.message}"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("حفظ المفتاح مشفّراً") }
+        }
+        OutlinedTextField(
+            value = idea, onValueChange = { idea = it },
+            label = { Text("فكرة الفيديو لكتابة مسودة") },
+            placeholder = { Text("مثال: قصة أول هاتف محمول بالعالم") },
+            modifier = Modifier.fillMaxWidth(), minLines = 2
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    if (idea.isBlank()) status = "اكتب فكرة الفيديو أولاً."
+                    else runAi(AiScript.draftPrompt(idea, 50), true)
+                },
+                enabled = !busy
+            ) { Text("اكتب مسودة سكربت") }
+            OutlinedButton(
+                onClick = {
+                    if (currentScript.isBlank()) status = "نص التعليق فاضي، ما في شي يترجم."
+                    else runAi(AiScript.translatePrompt(currentScript, "الإنجليزية"), true)
+                },
+                enabled = !busy
+            ) { Text("ترجم نصي للإنجليزية") }
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (status.isNotEmpty()) Text(status, color = Color(0xFFA8B2CD), fontSize = 13.sp)
     }
 }
