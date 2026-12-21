@@ -35,7 +35,7 @@ class VoiceEngine(context: Context) {
     suspend fun init(): Boolean {
         if (ready) return arabicAvailable
         val ok = withTimeoutOrNull(15_000) {
-            suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine<Boolean> { cont ->
                 val engine = TextToSpeech(appContext) { status ->
                     if (cont.isActive) cont.resume(status == TextToSpeech.SUCCESS)
                 }
@@ -139,7 +139,7 @@ class VoiceEngine(context: Context) {
         engine: TextToSpeech, text: String, file: File, utteranceId: String
     ) {
         withTimeoutOrNull(90_000) {
-            suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine<Unit> { cont ->
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) {}
                     override fun onDone(id: String?) {
