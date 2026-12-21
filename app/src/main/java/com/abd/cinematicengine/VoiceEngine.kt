@@ -29,6 +29,8 @@ class VoiceEngine(context: Context) {
         private set
     var arabicVoices: List<Voice> = emptyList()
         private set
+    var allVoices: List<Voice> = emptyList()
+        private set
     var engineName: String = ""
         private set
 
@@ -59,13 +61,15 @@ class VoiceEngine(context: Context) {
                 break
             }
         }
-        if (arabicAvailable) {
-            arabicVoices = try {
-                engine.voices?.filter { it.locale?.language == "ar" } ?: emptyList()
-            } catch (e: Exception) {
-                emptyList()
-            }
-        }
+        allVoices = try {
+            (engine.voices ?: emptySet()).sortedWith(
+                compareBy<Voice> { if (it.locale?.language == "ar") 0 else 1 }
+                    .thenBy { it.locale?.language ?: "" }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
+        } catch (e: Exception) { emptyList() }
+        arabicVoices = allVoices.filter { it.locale?.language == "ar" }
         return arabicAvailable
     }
 
@@ -78,8 +82,10 @@ class VoiceEngine(context: Context) {
             Voice.QUALITY_NORMAL -> "عادية"
             else -> "أساسية"
         }
-        val network = if (voice.isNetworkConnectionRequired) "، تحتاج إنترنت" else ""
-        return "صوت عربي $country ($quality$network)".trim()
+        val network = if (voice.isNetworkConnectionRequired) "، تحتاج إنترنت" else "، على الهاتف"
+        val lang = loc?.getDisplayLanguage(Locale("ar")) ?: ""
+        val tag = loc?.toLanguageTag() ?: ""
+        return "$lang $country [$tag] ($quality$network) ${voice.name}".trim()
     }
 
     private fun applySettings(voice: Voice?, rate: Float, pitch: Float) {
@@ -98,11 +104,14 @@ class VoiceEngine(context: Context) {
     fun speakTest(voice: Voice?, rate: Float, pitch: Float) {
         val engine = tts ?: return
         applySettings(voice, rate, pitch)
+        val isArabic = voice == null || voice.locale?.language == "ar"
         engine.speak(
-            "أهلاً فيك بمحرك الوثائقي العربي. هيك رح يكون صوت التعليق بفيديوك.",
+            if (isArabic) "أهلاً فيك بمحرك الوثائقي العربي. هيك رح يكون صوت التعليق بفيديوك."
+            else "Hello from the Arabic Documentary Engine. This is how this voice sounds.",
             TextToSpeech.QUEUE_FLUSH, null, "test-voice"
         )
     }
+    fun stopSpeaking() { try { tts?.stop() } catch (e: Exception) {} }
 
     data class SegmentAudio(val pcm: FloatArray, val durationSec: Double)
 

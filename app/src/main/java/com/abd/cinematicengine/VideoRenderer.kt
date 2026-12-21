@@ -32,7 +32,6 @@ class RenderCancelledException : Exception("أُلغي الإخراج")
  */
 object VideoRenderer {
 
-    private const val FPS = 30
     private const val SAMPLE_RATE = 44100
 
     fun render(
@@ -42,7 +41,10 @@ object VideoRenderer {
         width: Int,
         height: Int,
         onProgress: (Float) -> Unit,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        fps: Int = 30,
+        bitrateMbps: Int = 8,
+        photoBitmap: Bitmap? = null
     ) {
         outFile.parentFile?.mkdirs()
         if (outFile.exists()) outFile.delete()
@@ -54,8 +56,8 @@ object VideoRenderer {
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
             )
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateFor(width, height))
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateMbps * 1_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             setInteger(
                 MediaFormat.KEY_BITRATE_MODE,
@@ -152,8 +154,8 @@ object VideoRenderer {
 
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            val painter = BoardPainter()
-            val totalFrames = max(1, ceil(plan.totalDur * FPS).toInt())
+            val painter = BoardPainter().apply { this.photoBitmap = photoBitmap }
+            val totalFrames = max(1, ceil(plan.totalDur * fps).toInt())
             var audioFed = 0 // samples
 
             fun feedAudio(upToSample: Int, eos: Boolean = false) {
@@ -197,7 +199,7 @@ object VideoRenderer {
 
             for (frame in 0 until totalFrames) {
                 if (isCancelled()) throw RenderCancelledException()
-                val t = frame.toDouble() / FPS
+                val t = frame.toDouble() / fps
                 feedAudio(((t + 0.6) * SAMPLE_RATE).toInt())
                 painter.draw(canvas, width, height, plan, t)
                 gl.present(bitmap, (t * 1_000_000_000.0).toLong())
@@ -241,9 +243,6 @@ object VideoRenderer {
             throw IllegalStateException("لم يُنتج ملف فيديو صالح، جرّب جودة 720")
         }
     }
-
-    private fun bitrateFor(width: Int, height: Int): Int =
-        (width.toLong() * height * FPS * 14 / 100).toInt().coerceIn(2_000_000, 12_000_000)
 
     private class PendingSample(
         val isVideo: Boolean,

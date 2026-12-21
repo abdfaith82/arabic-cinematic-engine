@@ -1,6 +1,10 @@
 package com.abd.cinematicengine
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Rect
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -43,6 +47,9 @@ class BoardPainter {
     private var vignetteShader: RadialGradient? = null
     private var shaderW = 0
     private var shaderH = 0
+    private var designW = DESIGN_W
+    private var designH = DESIGN_H
+    var photoBitmap: Bitmap? = null
 
     private fun clamp01(v: Double): Float = v.coerceIn(0.0, 1.0).toFloat()
     private fun easeOut(p: Float): Float = 1f - (1f - p) * (1f - p) * (1f - p)
@@ -69,36 +76,57 @@ class BoardPainter {
             cy = centerOf(idx) + (sin(t * 0.5) * 10).toFloat()
         }
         val seg = plan.timeline.segments.getOrNull(blocks[idx].segmentIndex)
-        val zoom = if (seg != null) {
-            val p = clamp01((t - seg.start) / max(1.0, seg.end - seg.start))
-            0.96f + 0.05f * p
-        } else {
-            0.95f + 0.05f * clamp01(t / 2.2)
+        val p = if (seg != null) clamp01((t - seg.start) / max(1.0, seg.end - seg.start))
+            else clamp01(t / 2.2)
+        val base = when (plan.config.aspect) {
+            AspectKind.VERTICAL -> 0.96f
+            AspectKind.SQUARE -> 0.82f
+            AspectKind.WIDE -> 0.62f
+        }
+        val zoom = when (plan.config.cameraStyle) {
+            CameraStyle.PUSH -> base + 0.14f * p
+            CameraStyle.PULL -> base + 0.14f * (1f - p)
+            CameraStyle.LIVING -> base + 0.02f * sin(t * 0.7).toFloat()
+            CameraStyle.ORBIT -> base + 0.05f * p
+            CameraStyle.GLIDE -> base + 0.05f * p
         }
         return cy to zoom
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int, plan: ScenePlan, t: Double) {
-        val scale = width / DESIGN_W
+        designW = when (plan.config.aspect) {
+            AspectKind.VERTICAL, AspectKind.SQUARE -> 1080f
+            AspectKind.WIDE -> 1920f
+        }
+        designH = when (plan.config.aspect) {
+            AspectKind.VERTICAL -> 1920f
+            AspectKind.SQUARE, AspectKind.WIDE -> 1080f
+        }
+        val scale = min(width / designW, height / designH)
         drawBackground(canvas, width, height, plan, t)
         val (cy, zoom) = camera(plan, t)
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
+        if (plan.config.cameraStyle == CameraStyle.ORBIT) {
+            canvas.rotate((sin(t * 0.35) * 1.1).toFloat())
+        }
         canvas.scale(scale * zoom, scale * zoom)
-        canvas.translate(-DESIGN_W / 2f, -cy)
+        canvas.translate(-designW / 2f, -cy)
         // visible block range
-        val viewTop = cy - DESIGN_H / 2f / zoom - BLOCK_H
-        val viewBottom = cy + DESIGN_H / 2f / zoom + BLOCK_H
+        val viewTop = cy - designH / 2f / zoom - BLOCK_H
+        val viewBottom = cy + designH / 2f / zoom + BLOCK_H
         for ((i, block) in plan.blocks.withIndex()) {
             val top = i * BLOCK_H
             if (top + BLOCK_H < viewTop || top > viewBottom) continue
             drawBlock(canvas, plan, block, i, t)
         }
         canvas.restore()
-        drawVignette(canvas, width, height)
+        drawGradeAndEffects(canvas, width, height, plan, t)
+        drawVignette(canvas, width, height, plan)
         canvas.save()
         canvas.scale(scale, scale)
         if (plan.captions) drawCaptions(canvas, plan, t)
+        drawLowerThirdAndWatermark(canvas, plan, t)
         drawProgress(canvas, plan, t)
         canvas.restore()
     }
@@ -125,35 +153,72 @@ class BoardPainter {
         fill.alpha = 255
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         fill.shader = null
-        val scale = width / DESIGN_W
+        val scale = min(width / designW, height / designH)
         val (cy, _) = camera(plan, t)
         canvas.save()
         canvas.scale(scale, scale)
-        // parallax dot grid
         val spacing = 90f
         val offY = -((cy * 0.25f) % spacing)
-        fill.color = Color.WHITE
-        fill.alpha = 22
-        var y = offY
-        while (y < DESIGN_H + spacing) {
-            var x = spacing / 2f
-            while (x < DESIGN_W) {
-                canvas.drawCircle(x, y, 3f, fill)
-                x += spacing
+        when (plan.config.pattern) {
+            BackgroundPattern.DOTS -> {
+                fill.color = Color.WHITE; fill.alpha = 22
+                var y = offY
+                while (y < designH + spacing) {
+                    var x = spacing / 2f
+                    while (x < designW) { canvas.drawCircle(x, y, 3f, fill); x += spacing }
+                    y += spacing
+                }
             }
-            y += spacing
+            BackgroundPattern.GRID -> {
+                stroke.color = Color.argb(26, 255, 255, 255); stroke.strokeWidth = 2f
+                var x = 0f; while (x <= designW) { canvas.drawLine(x, 0f, x, designH, stroke); x += spacing }
+                var y = offY; while (y < designH + spacing) { canvas.drawLine(0f, y, designW, y, stroke); y += spacing }
+            }
+            BackgroundPattern.DIAGONAL -> {
+                stroke.color = Color.argb(20, 255, 255, 255); stroke.strokeWidth = 3f
+                var x = -designH; while (x < designW) { canvas.drawLine(x, designH, x + designH, 0f, stroke); x += 110f }
+            }
+            BackgroundPattern.NONE -> Unit
         }
-        // dust motes, deterministic positions
-        for (i in 0 until 42) {
+        // particles, deterministic positions
+        val pCount = when (plan.config.particles) {
+            ParticleKind.NONE -> 0; ParticleKind.SPARKS -> 70; ParticleKind.STARS -> 90
+            ParticleKind.SNOW -> 80; ParticleKind.DUST -> 42
+        }
+        for (i in 0 until pCount) {
             val hx = frac(sin(i * 127.1) * 43758.5453)
             val hy = frac(sin(i * 311.7) * 12543.123)
-            val px = (hx * DESIGN_W).toFloat()
-            var py = ((hy * DESIGN_H - cy * 0.45f) % DESIGN_H).toFloat()
-            if (py < 0) py += DESIGN_H
+            var px = (hx * designW).toFloat()
+            var py = ((hy * designH - cy * 0.45f) % designH).toFloat()
+            if (py < 0) py += designH
             val tw = 0.5f + 0.5f * sin(t * 1.3 + i).toFloat()
-            fill.color = if (i % 5 == 0) plan.accentArgb else Color.WHITE
-            fill.alpha = (26 + 44 * tw).toInt()
-            canvas.drawCircle(px, py, 2f + (i % 3), fill)
+            when (plan.config.particles) {
+                ParticleKind.SPARKS -> {
+                    py = (py - (t * 90 + i * 37) % designH).toFloat(); if (py < 0) py += designH
+                    fill.color = Color.rgb(255, 170, 60); fill.alpha = (90 + 140 * tw).toInt()
+                    canvas.drawCircle(px, py, 2.5f + (i % 3), fill)
+                }
+                ParticleKind.STARS -> {
+                    fill.color = Color.WHITE; fill.alpha = (60 + 170 * tw).toInt()
+                    canvas.drawCircle(px, py, 1.8f + (i % 3), fill)
+                    if (i % 9 == 0) {
+                        stroke.color = Color.argb((90 * tw).toInt(), 255, 255, 255); stroke.strokeWidth = 2f
+                        canvas.drawLine(px - 12f, py, px + 12f, py, stroke)
+                        canvas.drawLine(px, py - 12f, px, py + 12f, stroke)
+                    }
+                }
+                ParticleKind.SNOW -> {
+                    py = ((py + t * 55 + i * 23) % designH).toFloat()
+                    px += (sin(t + i) * 18).toFloat()
+                    fill.color = Color.WHITE; fill.alpha = (80 + 120 * tw).toInt()
+                    canvas.drawCircle(px, py, 3f + (i % 4), fill)
+                }
+                else -> {
+                    fill.color = if (i % 5 == 0) plan.accentArgb else Color.WHITE
+                    fill.alpha = (26 + 44 * tw).toInt()
+                    canvas.drawCircle(px, py, 2f + (i % 3), fill)
+                }
+            }
         }
         fill.alpha = 255
         canvas.restore()
@@ -161,12 +226,112 @@ class BoardPainter {
 
     private fun frac(v: Double): Double = v - kotlin.math.floor(v)
 
-    private fun drawVignette(canvas: Canvas, width: Int, height: Int) {
+    private fun drawVignette(canvas: Canvas, width: Int, height: Int, plan: ScenePlan? = null) {
         ensureShaders(width, height)
         fill.shader = vignetteShader
-        fill.alpha = 255
+        fill.alpha = ((plan?.config?.vignette ?: 0.65f).coerceIn(0f, 1.2f) * 255).toInt().coerceIn(0, 255)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
         fill.shader = null
+    }
+
+
+    private fun drawGradeAndEffects(canvas: Canvas, width: Int, height: Int, plan: ScenePlan, t: Double) {
+        // color grade tint / mono wash
+        val tint = when (plan.config.grade) {
+            ColorGrade.WARM -> Color.argb(34, 255, 140, 40)
+            ColorGrade.COOL -> Color.argb(34, 60, 140, 255)
+            ColorGrade.GOLDEN -> Color.argb(42, 255, 190, 60)
+            ColorGrade.CINEMATIC -> Color.argb(20, 20, 80, 120)
+            ColorGrade.VIVID -> Color.argb(18, 255, 60, 160)
+            ColorGrade.MONO -> Color.argb(150, 128, 128, 128)
+            ColorGrade.NONE -> 0
+        }
+        if (tint != 0) {
+            fill.color = tint; fill.alpha = Color.alpha(tint)
+            if (plan.config.grade == ColorGrade.MONO) {
+                val paint = Paint().apply {
+                    colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+                }
+                // desaturate via translucent gray is cheap; full saveLayer per frame is costly on phone
+                fill.alpha = 90
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+            fill.alpha = 255
+        }
+        // light leak glow top corner, breathing
+        if (plan.config.lightLeak) {
+            val cx = width * 0.92f; val cy = height * 0.06f
+            val r = width * (0.55f + 0.08f * sin(t * 0.8).toFloat())
+            val shader = RadialGradient(
+                cx, cy, r,
+                intArrayOf(Color.argb(70, 255, 180, 80), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+            )
+            fill.shader = shader; fill.alpha = 255
+            canvas.drawCircle(cx, cy, r, fill)
+            fill.shader = null
+        }
+        // film grain, deterministic per frame
+        val grain = plan.config.grain
+        if (grain > 0.02f) {
+            val frame = (t * 30).toInt()
+            val count = (260 * grain).toInt()
+            for (i in 0 until count) {
+                val hx = frac(sin((i + frame * 131) * 127.1) * 43758.5453)
+                val hy = frac(sin((i + frame * 57) * 311.7) * 12543.123)
+                fill.color = if (i % 2 == 0) Color.WHITE else Color.BLACK
+                fill.alpha = (26 * grain + 10).toInt()
+                canvas.drawRect(
+                    (hx * width).toFloat(), (hy * height).toFloat(),
+                    (hx * width + 2).toFloat(), (hy * height + 2).toFloat(), fill
+                )
+            }
+            fill.alpha = 255
+        }
+        // transition flash at scene starts
+        if (plan.config.transition == TransitionKind.FLASH) {
+            for (seg in plan.timeline.segments) {
+                val dt = t - seg.start
+                if (dt in 0.0..0.28) {
+                    fill.color = Color.argb(((1 - dt / 0.28) * 150).toInt(), 255, 255, 255)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+                }
+            }
+            fill.alpha = 255
+        }
+        // stamp flash
+        for (block in plan.blocks) {
+            if (block.stampText != null) {
+                val dt = t - block.stampAt
+                if (dt in 0.0..0.22) {
+                    fill.color = Color.argb(((1 - dt / 0.22) * 80).toInt(), 255, 90, 78)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+                }
+            }
+        }
+        fill.alpha = 255
+    }
+
+    private fun drawLowerThirdAndWatermark(canvas: Canvas, plan: ScenePlan, t: Double) {
+        val wm = plan.watermark
+        if (!wm.isNullOrBlank()) {
+            bold.textSize = 36f; bold.textAlign = Paint.Align.LEFT
+            bold.color = Color.argb(150, 255, 255, 255)
+            canvas.drawText(wm, 42f, 70f, bold)
+        }
+        val lt = plan.lowerThird
+        val seg = plan.timeline.segments.firstOrNull { t >= it.start && t <= it.end }
+        if (!lt.isNullOrBlank() && seg != null && seg.index == 0) {
+            val p = easeOut(clamp01((t - seg.start) / 0.6))
+            val w = min(designW - 160f, bold.measureText(lt) + 260f)
+            val x = designW - 60f - w * p
+            val y = designH * 0.68f
+            fill.color = alpha(plan.accentArgb, 0.95f)
+            canvas.drawRoundRect(RectF(x, y, x + w, y + 92f), 18f, 18f, fill)
+            bold.textSize = 44f; bold.textAlign = Paint.Align.CENTER
+            bold.color = Color.parseColor("#141414")
+            canvas.drawText(lt, x + w / 2f, y + 60f, bold)
+        }
     }
 
     // ------------------------------------------------------------ text utils
@@ -229,8 +394,20 @@ class BoardPainter {
         val revealP = easeOut(clamp01((t - block.revealAt) / 0.7))
         val fade = if (t < block.revealAt) 0.16f else 0.16f + 0.84f * revealP
         canvas.save()
-        canvas.translate(0f, (1f - revealP) * 56f)
-        val rect = RectF(90f, centerY - 430f, DESIGN_W - 90f, centerY + 430f)
+        val transP = clamp01((t - block.revealAt) / 0.7)
+        when (plan.config.transition) {
+            TransitionKind.SLIDE -> canvas.translate((1f - easeOut(transP)) * 260f, 0f)
+            TransitionKind.ZOOM -> {
+                val sc = 0.86f + 0.14f * easeOut(transP)
+                canvas.scale(sc, sc, designW / 2f, centerY)
+            }
+            else -> canvas.translate(0f, (1f - revealP) * 56f)
+        }
+        val blockW = min(900f, designW - 120f)
+        val rect = RectF(
+            designW / 2f - blockW / 2f, centerY - 430f,
+            designW / 2f + blockW / 2f, centerY + 430f
+        )
         when (block.kind) {
             BlockKind.TITLE -> drawTitle(canvas, plan, block, rect, fade, t)
             BlockKind.DOCUMENT -> drawDocument(canvas, plan, block, rect, fade, t)
@@ -243,6 +420,9 @@ class BoardPainter {
         }
         if (block.segmentIndex >= 0) {
             drawSceneChip(canvas, plan, block, rect, fade)
+        }
+        if (photoBitmap != null && block.segmentIndex == 1) {
+            drawPhotoFrame(canvas, plan, rect, fade, t)
         }
         if (block.stampText != null && t >= block.stampAt) {
             drawStamp(canvas, block, rect, t)
@@ -500,7 +680,7 @@ class BoardPainter {
         val bottom = drawLinesCenter(canvas, lines, rect.centerX(), rect.centerY() + 10f, text, text.textSize * 1.4f)
         text.color = alpha(Color.parseColor("#A8B2CD"), fade)
         text.textSize = 42f
-        canvas.drawText("صُنع بمحرك الوثائقي العربي", rect.centerX(), bottom + 84f, text)
+        canvas.drawText(plan.endCardText, rect.centerX(), bottom + 84f, text)
         canvas.restore()
     }
 
@@ -516,7 +696,8 @@ class BoardPainter {
         }
         val h = bold.textSize * 1.9f
         canvas.save()
-        canvas.translate(rect.centerX(), rect.bottom - 150f)
+        val shake = if (p < 1f) sin(p * 40f) * 10f * (1f - p) else 0f
+        canvas.translate(rect.centerX() + shake, rect.bottom - 150f + shake * 0.4f)
         canvas.rotate(-8f)
         canvas.scale(scale, scale)
         val box = RectF(-w / 2, -h / 2, w / 2, h / 2)
@@ -535,6 +716,29 @@ class BoardPainter {
         canvas.restore()
     }
 
+
+    private fun drawPhotoFrame(canvas: Canvas, plan: ScenePlan, rect: RectF, fade: Float, t: Double) {
+        val bmp = photoBitmap ?: return
+        val frame = RectF(rect.left + 70f, rect.top + 120f, rect.right - 70f, rect.top + 470f)
+        fill.color = alpha(Color.WHITE, fade)
+        canvas.drawRoundRect(RectF(frame.left - 14f, frame.top - 14f, frame.right + 14f, frame.bottom + 54f), 20f, 20f, fill)
+        val seg = plan.timeline.segments.getOrNull(1)
+        val p = if (seg != null) clamp01((t - seg.start) / max(1.0, seg.end - seg.start)) else 0f
+        val zoom = 1.0f + 0.12f * p // Ken Burns
+        val srcW = (bmp.width / zoom).toInt(); val srcH = (bmp.height / zoom).toInt()
+        val srcX = ((bmp.width - srcW) * (0.3f + 0.4f * p)).toInt()
+        val srcY = ((bmp.height - srcH) / 2)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = (fade * 255).toInt() }
+        canvas.save()
+        val clip = android.graphics.Path().apply { addRoundRect(frame, 14f, 14f, android.graphics.Path.Direction.CW) }
+        canvas.clipPath(clip)
+        canvas.drawBitmap(bmp, Rect(srcX, srcY, srcX + srcW, srcY + srcH), frame, paint)
+        canvas.restore()
+        text.color = alpha(Color.parseColor("#44506A"), fade)
+        text.textSize = 32f; text.textAlign = Paint.Align.CENTER
+        canvas.drawText("صورة من عندك أو مرخّصة لك", frame.centerX(), frame.bottom + 40f, text)
+    }
+
     // ------------------------------------------------------------ captions
 
     private fun drawCaptions(canvas: Canvas, plan: ScenePlan, t: Double) {
@@ -542,9 +746,9 @@ class BoardPainter {
             ?: return
         val words = seg.words
         if (words.isEmpty()) return
-        bold.textSize = 46f
+        bold.textSize = 46f * plan.config.captionSize.scale
         val spaceW = bold.measureText(" ")
-        val maxW = DESIGN_W - 150f
+        val maxW = designW - 150f
         // greedy wrap into lines of word indices
         val lines = ArrayList<List<Int>>()
         var cur = ArrayList<Int>()
@@ -562,16 +766,23 @@ class BoardPainter {
         }
         if (cur.isNotEmpty()) lines.add(cur)
         val shown = lines.takeLast(3)
-        val lineH = 66f
+        val lineH = 66f * plan.config.captionSize.scale
         val bandH = shown.size * lineH + 44f
-        val band = RectF(45f, DESIGN_H - 120f - bandH, DESIGN_W - 45f, DESIGN_H - 120f)
-        fill.color = Color.argb(178, 5, 10, 20)
-        canvas.drawRoundRect(band, 28f, 28f, fill)
+        val bandTop = when (plan.config.captionPosition) {
+            CaptionPosition.BOTTOM -> designH - 120f - bandH
+            CaptionPosition.CENTER -> designH * 0.72f - bandH
+            CaptionPosition.TOP -> 90f
+        }
+        val band = RectF(45f, bandTop, designW - 45f, bandTop + bandH)
+        if (plan.config.captionBackground) {
+            fill.color = Color.argb(178, 5, 10, 20)
+            canvas.drawRoundRect(band, 28f, 28f, fill)
+        }
         var baseline = band.top + 44f + 40f
         for (line in shown) {
             val widths = line.map { bold.measureText(words[it].word) }
             val totalW = widths.sum() + spaceW * (line.size - 1)
-            var x = DESIGN_W / 2f + totalW / 2f // RTL start from the right
+            var x = designW / 2f + totalW / 2f // RTL start from the right
             for ((k, wi) in line.withIndex()) {
                 val wt = words[wi]
                 val active = t >= wt.start && t < wt.end
@@ -599,9 +810,8 @@ class BoardPainter {
     private fun drawProgress(canvas: Canvas, plan: ScenePlan, t: Double) {
         val p = clamp01(t / max(0.1, plan.totalDur))
         fill.color = Color.argb(60, 255, 255, 255)
-        canvas.drawRect(0f, 0f, DESIGN_W, 10f, fill)
+        canvas.drawRect(0f, 0f, designW, 10f, fill)
         fill.color = plan.accentArgb
-        // RTL progress: fills from the right
-        canvas.drawRect(DESIGN_W * (1f - p), 0f, DESIGN_W, 10f, fill)
+        canvas.drawRect(designW * (1f - p), 0f, designW, 10f, fill)
     }
 }

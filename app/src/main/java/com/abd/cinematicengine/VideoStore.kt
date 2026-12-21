@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
@@ -80,6 +82,16 @@ object VideoStore {
         return Intent.createChooser(send, "مشاركة الفيديو")
     }
 
+    fun shareFileIntent(context: Context, file: File, mime: String, title: String): Intent {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, fileUri(context, file))
+            putExtra(Intent.EXTRA_TEXT, file.nameWithoutExtension)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, title)
+    }
+
     fun sizeLabel(file: File): String {
         val mb = file.length() / (1024.0 * 1024.0)
         return if (mb >= 1) String.format(Locale.US, "%.1f ميغا", mb)
@@ -88,4 +100,30 @@ object VideoStore {
 
     fun dateLabel(file: File): String =
         SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(file.lastModified()))
+}
+
+
+/** Thumbnails, duration, sidecar SRT/cover helpers for the player/list. */
+object VideoMeta {
+    fun durationMs(file: File): Long {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.absolutePath)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (e: Exception) { 0L } finally { try { r.release() } catch (e: Exception) {} }
+    }
+    fun thumbnail(file: File): Bitmap? {
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.absolutePath)
+            r.getFrameAtTime(1_200_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: r.frameAtTime
+        } catch (e: Exception) { null } finally { try { r.release() } catch (e: Exception) {} }
+    }
+    fun durationLabel(ms: Long): String {
+        val sec = (ms / 1000).toInt()
+        return String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+    }
+    fun srtFile(video: File): File = File(video.parentFile, video.nameWithoutExtension + ".srt")
+    fun coverFile(video: File): File = File(video.parentFile, video.nameWithoutExtension + "-غلاف.png")
 }

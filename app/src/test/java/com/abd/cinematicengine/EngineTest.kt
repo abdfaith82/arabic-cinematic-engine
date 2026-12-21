@@ -115,6 +115,44 @@ class EngineTest {
     }
 
     @Test
+    fun parsesProfessionalEffectsAndPreset() {
+        val cfg = CommandParser.parse(
+            "وثائقي تاريخي، ريلز، تدرج سينمائي، شرر، انتقال وميض، كاميرا دفع للداخل، " +
+                "موسيقى حماسية، صوت وثائقي عميق، مؤثرات أكثر، ترجمة كبيرة"
+        )
+        assertEquals(ExportPreset.REELS, cfg.preset)
+        assertEquals(AspectKind.VERTICAL, cfg.aspect)
+        assertEquals(ParticleKind.SPARKS, cfg.particles)
+        assertEquals(TransitionKind.FLASH, cfg.transition)
+        assertEquals(CameraStyle.PUSH, cfg.cameraStyle)
+        assertEquals(MusicMood.EPIC, cfg.musicMood)
+        assertEquals(VoiceCharacter.DEEP_DOC, cfg.voiceCharacter)
+        assertTrue(cfg.sfxIntensity > 1.0f)
+        assertEquals(CaptionSize.LARGE, cfg.captionSize)
+        assertEquals(1080 to 1920, cfg.outputSize())
+    }
+
+    @Test
+    fun parsesWideYoutubeAndMono() {
+        val cfg = CommandParser.parse("شرح تقني، يوتيوب، أبيض وأسود، نجوم، بلا موسيقى")
+        assertEquals(AspectKind.WIDE, cfg.aspect)
+        assertEquals(ColorGrade.MONO, cfg.grade)
+        assertEquals(ParticleKind.STARS, cfg.particles)
+        assertEquals(MusicMood.NONE, cfg.musicMood)
+        assertEquals(1920 to 1080, cfg.outputSize())
+    }
+
+    @Test
+    fun srtAndProjectCodecRoundTrip() {
+        val tl = TimelineBuilder.build(listOf("جملة أولى للتجربة", "جملة ثانية"), listOf(3.0, 2.0))
+        val srt = SubtitleBuilder.srt(tl)
+        assertTrue(srt.contains("-->"))
+        assertTrue(srt.contains("جملة أولى"))
+        val project = ProjectData("مشروعي", "أمر, فيه فواصل", "عنوان", "نص\nسطر", "aspect=WIDE", 123L)
+        assertEquals(project, ProjectCodec.decode(ProjectCodec.encode(project)))
+    }
+
+    @Test
     fun estimateDurationSane() {
         val d = CommandParser.estimateDuration("جملة متوسطة الطول فيها كلام يكفي لثوانٍ عدة", 1.0f)
         assertTrue(d in 2.2..14.0)
