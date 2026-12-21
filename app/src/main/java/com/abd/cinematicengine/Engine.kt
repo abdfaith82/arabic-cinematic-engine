@@ -112,12 +112,16 @@ object CommandParser {
         // Title: «العنوان: X» line, or بعنوان «X», or first quoted phrase
         val title = lineValue(cmd, "العنوان", "عنوانه", "عنوانها")
             ?: quotedAfter(cmd, "بعنوان", "العنوان")
+            ?: Regex("(?:العنوان|عنوانه|عنوانها|بعنوان)\\s*[:：]?\\s*([^،\\n]+)")
+                .find(cmd)?.groupValues?.get(1)?.trim()?.trim('«', '»', '"')
             ?: Regex("[«\"“](.+?)[»\"”]").find(cmd)?.groupValues?.get(1)?.trim()
         if (!title.isNullOrEmpty()) cfg = cfg.copy(title = title)
 
         // Stamp: «الختم: X» / «اختم بـ X» / ختم «X»
         var stamp = lineValue(cmd, "الختم", "اختم بـ", "اختم ب", "اختم")
             ?: quotedAfter(cmd, "الختم", "اختم", "ختم")
+            ?: Regex("(?:الختم|اختم\\s*بـ|اختم\\s*ب|اختم)\\s*[:：]?\\s*([^،\\n]+)")
+                .find(cmd)?.groupValues?.get(1)?.trim()?.trim('«', '»', '"')
         if (stamp != null) {
             stamp = stamp.removePrefix("بـ").removePrefix("ب").trim()
             if (stamp.isNotEmpty()) cfg = cfg.copy(stampText = stamp)
