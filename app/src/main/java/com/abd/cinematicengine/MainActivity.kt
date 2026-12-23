@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
     companion object { private const val CHANNEL_ID = "render"; private const val NOTIF_ID = 42 }
 }
 
-private enum class Screen { CREATE, SCENES, VIDEOS, PROJECTS, HELP }
+private enum class Screen { CREATE, CHARACTERS, SCENES, VIDEOS, PROJECTS, HELP }
 private enum class NarrationSource(val label: String) {
     TTS("صوت الهاتف"), IMPORT("ملف صوتي"), RECORD("تسجيل صوتي"), NONE("بلا تعليق")
 }
@@ -335,8 +335,19 @@ private fun AppRoot(
         allVoices = voiceEngine.allVoices
         voiceChecked = true
     }
+    var lastBackAt by remember { mutableStateOf(0L) }
     BackHandler(enabled = playerFile != null) { playerFile = null }
-    BackHandler(enabled = playerFile == null && screen != Screen.CREATE) { screen = Screen.CREATE }
+    BackHandler(enabled = playerFile == null && screen != Screen.CREATE &&
+        screen != Screen.CHARACTERS) { screen = Screen.CREATE }
+    BackHandler(enabled = playerFile == null && screen == Screen.CREATE) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 2000) {
+            (context as? android.app.Activity)?.finish()
+        } else {
+            lastBackAt = now
+            Toast.makeText(context, "اضغط مرة أخرى للخروج", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -669,6 +680,8 @@ private fun AppRoot(
             NavigationBar {
                 NavigationBarItem(selected = screen == Screen.CREATE, onClick = { screen = Screen.CREATE },
                     icon = { Text("＋", fontSize = 20.sp) }, label = { Text("إنشاء") })
+                NavigationBarItem(selected = screen == Screen.CHARACTERS, onClick = { screen = Screen.CHARACTERS },
+                    icon = { Text("🎭", fontSize = 18.sp) }, label = { Text("الشخصيات") })
                 NavigationBarItem(selected = screen == Screen.SCENES, onClick = { screen = Screen.SCENES },
                     icon = { Text("☰", fontSize = 18.sp) }, label = { Text("المشاهد") })
                 NavigationBarItem(selected = screen == Screen.VIDEOS, onClick = { refreshVideos(); screen = Screen.VIDEOS },
@@ -761,6 +774,15 @@ private fun AppRoot(
                     onRender = { startRender(false) },
                     onBatchRender = { startRender(true) },
                     onCancel = { cancelFlag.set(true) }
+                )
+                Screen.CHARACTERS -> CharacterStudioScreen(
+                    voiceEngine = voiceEngine,
+                    selectedVoice = selectedVoice,
+                    onExit = { screen = Screen.CREATE },
+                    onRendered = { file -> refreshVideos(); playerFile = file },
+                    setKeepScreenOn = setKeepScreenOn,
+                    notifyProgress = notifyProgress,
+                    clearNotification = clearNotification
                 )
                 Screen.SCENES -> ScenesScreen(
                     scenes = scenes,

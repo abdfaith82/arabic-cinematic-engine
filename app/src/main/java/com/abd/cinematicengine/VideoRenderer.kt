@@ -46,6 +46,26 @@ object VideoRenderer {
         bitrateMbps: Int = 8,
         photoBitmap: Bitmap? = null
     ) {
+        val painter = BoardPainter().apply { this.photoBitmap = photoBitmap }
+        renderCustom(plan.totalDur, pcm, outFile, width, height, onProgress,
+            isCancelled, fps, bitrateMbps) { canvas, w, h, t ->
+            painter.draw(canvas, w, h, plan, t)
+        }
+    }
+
+    /** Generic frame renderer used by the character studio as well. */
+    fun renderCustom(
+        totalDur: Double,
+        pcm: FloatArray,
+        outFile: File,
+        width: Int,
+        height: Int,
+        onProgress: (Float) -> Unit,
+        isCancelled: () -> Boolean,
+        fps: Int = 30,
+        bitrateMbps: Int = 8,
+        drawFrame: (Canvas, Int, Int, Double) -> Unit
+    ) {
         outFile.parentFile?.mkdirs()
         if (outFile.exists()) outFile.delete()
 
@@ -154,8 +174,7 @@ object VideoRenderer {
 
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            val painter = BoardPainter().apply { this.photoBitmap = photoBitmap }
-            val totalFrames = max(1, ceil(plan.totalDur * fps).toInt())
+            val totalFrames = max(1, ceil(totalDur * fps).toInt())
             var audioFed = 0 // samples
 
             fun feedAudio(upToSample: Int, eos: Boolean = false) {
@@ -201,7 +220,7 @@ object VideoRenderer {
                 if (isCancelled()) throw RenderCancelledException()
                 val t = frame.toDouble() / fps
                 feedAudio(((t + 0.6) * SAMPLE_RATE).toInt())
-                painter.draw(canvas, width, height, plan, t)
+                drawFrame(canvas, width, height, t)
                 gl.present(bitmap, (t * 1_000_000_000.0).toLong())
                 if (drain(videoCodec, true, 0)) videoEos = true
                 if (drain(audioCodec, false, 0)) audioEos = true
