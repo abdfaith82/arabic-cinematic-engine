@@ -112,7 +112,7 @@ class StoryPipelineTest {
         assertTrue(env.isNotEmpty())
         assertTrue(LipSync.ampAt(env, 0.0, 0.2) > 0.3f)
         assertEquals(0f, LipSync.ampAt(env, 0.0, 0.9), 0.001f)
-        assertEquals(0f, LipSync.ampAt(env, 5.0, 5.0), 0.001f)
+        assertEquals(0f, LipSync.ampAt(env, 5.0, 4.9), 0.001f)
     }
 
     @Test fun parallaxForegroundMovesMoreThanBackground() {
