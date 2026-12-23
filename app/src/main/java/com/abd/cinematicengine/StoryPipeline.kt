@@ -464,11 +464,12 @@ object LipSync {
             out[b] = sqrt(sum / max(1, count)).toFloat()
             peak = max(peak, out[b])
         }
+        val raw = out.copyOf()
         for (b in 0 until n) {
             // smooth with neighbours, gate silence, perceptual curve
-            val prev = if (b > 0) out[b - 1] else out[b]
-            val next = if (b < n - 1) out[b + 1] else out[b]
-            val v = (prev + out[b] * 2 + next) / 4f / peak
+            val prev = if (b > 0) raw[b - 1] else raw[b]
+            val next = if (b < n - 1) raw[b + 1] else raw[b]
+            val v = (prev + raw[b] * 2 + next) / 4f / peak
             out[b] = if (v < 0.06f) 0f else min(1f, 0.15f + v * 1.15f)
         }
         return out
