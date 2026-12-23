@@ -222,7 +222,6 @@ object SmartCutout {
             .build()
         val segmenter = SubjectSegmentation.getClient(options)
         try {
-            // Explicit module download so first use is honest, not a silent fail.
             try {
                 val client = ModuleInstall.getClient(context)
                 val availability = client.areModulesAvailable(segmenter).awaitTask()
@@ -234,10 +233,39 @@ object SmartCutout {
                     client.installModules(request).awaitTask()
                 }
             } catch (e: Exception) {
-            throw IllegalStateException(
-                "النموذج الذكي ما جاهز بعد (${e.message ?: "خدمات Google"}). " +
-                "أول مرة بيحتاج إنترنت وخدمات Google لتنزيله، وبعدها بيشتغل دون إنترنت. " +
-                "فيك تعيد المحاولة، أو تستعمل القص البسيط مع الفرشاة هلّق.")
+                onStatus("تعذّر التأكد من تنزيل النموذج، عم نجرّب القص مباشرة...")
+            }
+            onStatus("عم نقصّ الخلفية بالذكاء الاصطناعي...")
+            val result = segmenter.process(InputImage.fromBitmap(src, 0)).awaitTask()
+            val w = src.width; val h = src.height
+            val subjects = result.subjects
+            if (!subjects.isNullOrEmpty()) {
+                var bestMask: FloatArray? = null; var bestArea = -1.0
+                for (s in subjects) {
+                    val buf = s.confidenceMask ?: continue
+                    val full = FloatArray(w * h)
+                    var area = 0.0
+                    for (y in 0 until s.height) for (x in 0 until s.width) {
+                        val v = buf.get(y * s.width + x)
+                        if (v > 0.5f) area += v
+                        val gx = s.startX + x; val gy = s.startY + y
+                        if (gx in 0 until w && gy in 0 until h) full[gy * w + gx] = v
+                    }
+                    if (area > bestArea) { bestArea = area; bestMask = full }
+                }
+                if (bestMask != null && bestArea > 50) {
+                    return SmartCutResult(bestMask, w, h,
+                        "قص ذكي — ML Kit Subject Segmentation",
+                        "انختار أكبر عنصر بالصورة (الشخص) وانترك الباقي.")
+                }
+            }
+            val fg = result.foregroundConfidenceMask
+                ?: throw IllegalStateException("النموذج ما لقى عنصراً واضحاً بالصورة")
+            val conf = FloatArray(w * h) { i -> fg.get(i) }
+            return SmartCutResult(conf, w, h,
+                "قص ذكي — ML Kit Subject Segmentation", "")
+        } finally {
+            try { segmenter.close() } catch (e: Exception) {}
         }
     }
 
