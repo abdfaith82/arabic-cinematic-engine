@@ -146,7 +146,7 @@ fun OwnModelsTab(onMessage: (String) -> Unit) {
                     onMessage("سمعت صوت عبد التجريبي (${pcm.size / 16000} ثوانٍ). " +
                         "هيدا Pilot خشن درّبناه من الصفر، الحكم لأذنك.")
                 } catch (e: Exception) {
-                    onMessage("تعذّر تشغيل صوت عبد: ${e.message}. البديل صوت التلفون شغال.")
+                    onMessage("تعذّر تشغيل صوت عبد على هالتلفون. البديل صوت التلفون شغال.")
                 } finally { busy = "" }
             }
         }) { Text(if (busy == "voice") "عم يركّب الصوت…" else "🔊 اسمع صوت عبد التجريبي") }
@@ -228,7 +228,7 @@ fun OwnModelsTab(onMessage: (String) -> Unit) {
                     onMessage("عمق عبد اشتغل: عمق الكرة القريبة ${"%.2f".format(center)} " +
                         "مقابل السماء البعيدة ${"%.2f".format(corner)} (1 = الأقرب).")
                 } catch (e: Exception) {
-                    onMessage("تعذّر نموذج العمق: ${e.message}. البديل بارالاكس الطبقات شغال.")
+                    onMessage("تعذّر نموذج العمق على هالتلفون. البديل بارالاكس الطبقات شغال.")
                 } finally { busy = "" }
             }
         }) { Text(if (busy == "depth") "عم يحسب العمق…" else "🏔️ اختبر عمق عبد فعلياً") }

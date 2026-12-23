@@ -60,4 +60,20 @@ class OwnModelsTest {
         assertEquals(3, OwnModels.CATALOG.size)
         assertTrue(OwnModels.CATALOG.all { it.licence.isNotBlank() })
     }
+
+    @Test fun bundledModelsHaveNoUnsupportedMobileOps() {
+        // v1.6 shipped int8 depth with ConvInteger, which ONNX Runtime
+        // Mobile cannot run (Abd phone screenshot). Guard every bundle.
+        val banned = listOf("ConvInteger", "DynamicQuantizeLinear",
+            "QLinearConv", "QLinearMatMul", "MatMulInteger",
+            "QuantizeLinear", "DequantizeLinear")
+        val dir = java.io.File("src/main/assets/ownmodels")
+        assertTrue("ownmodels assets missing", dir.isDirectory)
+        val models = dir.listFiles { f -> f.extension == "ort" }!!.toList()
+        assertTrue(models.isNotEmpty())
+        for (f in models) {
+            val text = String(f.readBytes(), Charsets.ISO_8859_1)
+            for (op in banned) assertTrue("${f.name} contains $op", op !in text)
+        }
+    }
 }

@@ -21,7 +21,7 @@ import kotlin.random.Random
 
 /**
  * v1.6 runtime for our own models (ONNX Runtime Mobile, Apache-2.0):
- * - «عمق عبد» abd-depth.ort (566KB, int8): Bitmap -> disparity 256x192.
+ * - «عمق عبد» abd-depth.ort (1.36MB, fp32 — int8 ConvInteger unsupported on ORT Mobile, fixed v1.6.1): Bitmap -> disparity 256x192.
  * - «صوت عبد العربي» abd-voice.ort (3.99MB pilot): phoneme ids ->
  *   log-mel -> own Griffin-Lim vocoder -> 16kHz PCM.
  * Models are bundled assets, copied once to filesDir. All on-device.

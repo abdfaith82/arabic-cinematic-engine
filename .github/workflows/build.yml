@@ -34,6 +34,13 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Guard bundled models against unsupported mobile ops
+        run: |
+          if grep -a -E "ConvInteger|DynamicQuantizeLinear|QLinearConv|QLinearMatMul|MatMulInteger|QuantizeLinear|DequantizeLinear" app/src/main/assets/ownmodels/*.ort; then
+            echo "Unsupported quantized op in bundled model"; exit 1
+          fi
+          echo "Model ops OK"
+
       - name: Unit tests (command parser + timeline)
         run: gradle testDebugUnitTest --no-daemon
 
@@ -41,12 +48,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.6.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.6.1.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v1.6.apk
+          path: Arabic-Cinematic-Engine-v1.6.1.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -54,7 +61,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.6 Arabic-Cinematic-Engine-v1.6.apk \
-            --title "محرك الوثائقي العربي v1.6" \
-            --notes "الإصدار 1.6: نماذج عبد من الصفر: صوت عربي Pilot مدرَّب من الصفر، وجه واقعي بتشويه شبكي، نموذج عمق خاص — برخص آمنة، مع قصة بضغطة واحدة وشغل بالخلفية." \
-            || gh release upload v1.6 Arabic-Cinematic-Engine-v1.6.apk --clobber
+          gh release create v1.6.1 Arabic-Cinematic-Engine-v1.6.1.apk \
+            --title "محرك الوثائقي العربي v1.6.1" \
+            --notes "الإصدار 1.6.1: إصلاح نموذج العمق على الهاتف — إعادة تصدير fp32 بلا ConvInteger غير المدعوم في ONNX Runtime Mobile، مع فحص تلقائي لعمليات النماذج." \
+            || gh release upload v1.6.1 Arabic-Cinematic-Engine-v1.6.1.apk --clobber
