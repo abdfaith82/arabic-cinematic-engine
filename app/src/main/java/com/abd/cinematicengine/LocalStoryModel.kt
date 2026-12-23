@@ -11,9 +11,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** JNI bridge to llama.cpp (app/native). Never fakes output. */
 object StoryLlmNative {
-    val available: Boolean = try {
-        System.loadLibrary("story_llm"); true
-    } catch (e: Throwable) { false }
+    val available: Boolean =
+        android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") && try {
+            System.loadLibrary("story_llm"); true
+        } catch (e: Throwable) { false }
 
     external fun generate(modelPath: String, adapterPath: String,
                           adapterScale: Float, system: String, user: String,
