@@ -442,7 +442,8 @@ fun renderDesigned(spec: DesignSpec): Bitmap {
     val c = Canvas(bmp)
     val body = spec.bodyColor; val dark = shade(body, 0.72f); val light = shade(body, 1.18f)
     val cloth = spec.clothesColor; val clothDark = shade(cloth, 0.7f)
-    fun X(f: Float) = f * W; fun Y(f: Float) = f * H
+    fun X(f: Float) = f * W
+    fun Y(f: Float) = f * H
     // tail (animals)
     if (spec.type == DesignType.CAT || spec.type == DesignType.DOG) {
         val tp = strokePaint(dark, 34f)
