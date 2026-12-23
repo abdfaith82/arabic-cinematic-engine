@@ -62,8 +62,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     // Professional on-device background cut (ML Kit, official Google Maven):
     // Subject Segmentation primary (unbundled model via Play services, ~200KB),
-    // Selfie Segmentation bundled offline fallback (~4.5MB).
+    // Bundled Selfie was measured at a 90MB APK (native ~21MB/ABI) and
+    // rejected for mobile data; simple cut + brush is the fallback.
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
-    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     testImplementation("junit:junit:4.13.2")
 }

@@ -7,8 +7,6 @@ import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.Segmentation
-import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -192,8 +190,9 @@ private suspend fun <T> Task<T>.awaitTask(): T = suspendCancellableCoroutine { c
  * Professional on-device background cut.
  * Primary: ML Kit Subject Segmentation (unbundled, model downloaded once via
  * Google Play services, ~200KB APK impact, API 24+).
- * Immediate offline fallback: ML Kit Selfie Segmentation (bundled, ~4.5MB).
- * The old edge flood-fill stays as a user-chosen last resort in the UI.
+ * Bundled Selfie Segmentation was rejected after measuring a 90MB APK
+ * (native lib ~21MB per ABI); the old edge flood-fill + repair brush is
+ * the honest fallback when the model cannot download yet.
  */
 object SmartCutout {
 
@@ -205,11 +204,10 @@ object SmartCutout {
             return withTimeoutOrNull(90_000) { subjectSegment(context, src, onStatus) }
                 ?: throw IllegalStateException("تأخّر تنزيل النموذج")
         } catch (e: Exception) {
-            onStatus("النموذج الأساسي ما جاهز (${e.message ?: "خدمات Google"}). " +
-                "عم نستعمل نموذج السيلفي المدمج دون إنترنت...")
-            val r = selfieSegment(src)
-            return r.copy(note = "انقصّت بنموذج السيلفي المدمج لأن النموذج الأساسي " +
-                "ما كان جاهزاً. اضغط «أعد القص الذكي» بعد الاتصال بالإنترنت لتحسين النتيجة.")
+            throw IllegalStateException(
+                "النموذج الذكي ما جاهز بعد (${e.message ?: "خدمات Google"}). " +
+                "أول مرة بيحتاج إنترنت وخدمات Google لتنزيله، وبعدها بيشتغل دون إنترنت. " +
+                "فيك تعيد المحاولة، أو تستعمل القص البسيط مع الفرشاة هلّق.")
         }
     }
 
@@ -236,57 +234,10 @@ object SmartCutout {
                     client.installModules(request).awaitTask()
                 }
             } catch (e: Exception) {
-                onStatus("تعذّر التأكد من تنزيل النموذج، عم نجرّب القص مباشرة...")
-            }
-            onStatus("عم نقصّ الخلفية بالذكاء الاصطناعي...")
-            val result = segmenter.process(InputImage.fromBitmap(src, 0)).awaitTask()
-            val w = src.width; val h = src.height
-            // Largest subject wins (the person, not boats/sea clutter).
-            val subjects = result.subjects
-            if (!subjects.isNullOrEmpty()) {
-                var bestMask: FloatArray? = null; var bestArea = -1.0
-                for (s in subjects) {
-                    val buf = s.confidenceMask ?: continue
-                    val full = FloatArray(w * h)
-                    var area = 0.0
-                    for (y in 0 until s.height) for (x in 0 until s.width) {
-                        val v = buf.get(y * s.width + x)
-                        if (v > 0.5f) area += v
-                        val gx = s.startX + x; val gy = s.startY + y
-                        if (gx in 0 until w && gy in 0 until h) full[gy * w + gx] = v
-                    }
-                    if (area > bestArea) { bestArea = area; bestMask = full }
-                }
-                if (bestMask != null && bestArea > 50) {
-                    return SmartCutResult(bestMask, w, h,
-                        "قص ذكي — ML Kit Subject Segmentation",
-                        "انختار أكبر عنصر بالصورة (الشخص) وانترك الباقي.")
-                }
-            }
-            val fg = result.foregroundConfidenceMask
-                ?: throw IllegalStateException("النموذج ما لقى عنصراً واضحاً بالصورة")
-            val conf = FloatArray(w * h) { i -> fg.get(i) }
-            return SmartCutResult(conf, w, h,
-                "قص ذكي — ML Kit Subject Segmentation", "")
-        } finally {
-            try { segmenter.close() } catch (e: Exception) {}
-        }
-    }
-
-    private suspend fun selfieSegment(src: Bitmap): SmartCutResult {
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-            .build()
-        val segmenter = Segmentation.getClient(options)
-        try {
-            val mask = segmenter.process(InputImage.fromBitmap(src, 0)).awaitTask()
-            val buf = mask.buffer.duplicate().order(java.nio.ByteOrder.nativeOrder())
-            val raw = FloatArray(mask.width * mask.height) { i -> buf.getFloat(i * 4) }
-            val conf = MaskOps.resample(raw, mask.width, mask.height, src.width, src.height)
-            return SmartCutResult(conf, src.width, src.height,
-                "قص ذكي — ML Kit Selfie Segmentation (مدمج)", "")
-        } finally {
-            try { segmenter.close() } catch (e: Exception) {}
+            throw IllegalStateException(
+                "النموذج الذكي ما جاهز بعد (${e.message ?: "خدمات Google"}). " +
+                "أول مرة بيحتاج إنترنت وخدمات Google لتنزيله، وبعدها بيشتغل دون إنترنت. " +
+                "فيك تعيد المحاولة، أو تستعمل القص البسيط مع الفرشاة هلّق.")
         }
     }
 

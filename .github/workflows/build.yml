@@ -56,5 +56,5 @@ jobs:
         run: |
           gh release create v1.4 Arabic-Cinematic-Engine-v1.4.apk \
             --title "محرك الوثائقي العربي v1.4" \
-            --notes "الإصدار 1.4: قص خلفية احترافي بالذكاء الاصطناعي على الهاتف (ML Kit Subject Segmentation + Selfie مدمج احتياط)، تنقية حواف وفرشاة إصلاح وتراجع، معاينة مربعات شفافة وتكبير، وشغل بالخلفية بخدمة أمامية." \
+            --notes "الإصدار 1.4: قص خلفية احترافي بالذكاء الاصطناعي على الهاتف (ML Kit Subject Segmentation)، تنقية حواف وفرشاة إصلاح وتراجع، معاينة مربعات شفافة وتكبير، وشغل بالخلفية بخدمة أمامية." \
             || gh release upload v1.4 Arabic-Cinematic-Engine-v1.4.apk --clobber

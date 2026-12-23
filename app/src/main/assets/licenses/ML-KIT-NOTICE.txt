@@ -1,8 +1,6 @@
 Background cut uses Google ML Kit on-device APIs:
 - ML Kit Subject Segmentation (play-services-mlkit-subject-segmentation)
-- ML Kit Selfie Segmentation (segmentation-selfie)
 Provided by Google LLC under the ML Kit Terms of Service:
 https://developers.google.com/ml-kit/terms
 Images are processed on the device. The Subject Segmentation model is
-downloaded and managed by Google Play services; the Selfie Segmentation
-model is bundled in the app.
+downloaded and managed by Google Play services.
