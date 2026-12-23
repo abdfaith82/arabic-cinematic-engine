@@ -12,8 +12,8 @@ android {
         applicationId = "com.abd.cinematicengine"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     signingConfigs {
@@ -60,5 +60,10 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    // Professional on-device background cut (ML Kit, official Google Maven):
+    // Subject Segmentation primary (unbundled model via Play services, ~200KB),
+    // Selfie Segmentation bundled offline fallback (~4.5MB).
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     testImplementation("junit:junit:4.13.2")
 }

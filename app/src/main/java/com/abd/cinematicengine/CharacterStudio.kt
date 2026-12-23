@@ -61,6 +61,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -468,7 +469,7 @@ private fun LimitsCard() {
             Text("• الرندر على التلفون أبطأ من الكمبيوتر، وبيزيد مع طول العمل وعدد الشخصيات: قسّم الحلقة مشاهد قصيرة.\n" +
                 "• الشخصية أمامية ثابتة، حركاتها بقطع صلبة حول المفاصل بلا تشويه.\n" +
                 "• دوران 360 للقط الحداد فقط، شخصيتك ما إلها مناظر جانبية.\n" +
-                "• إزالة الخلفية بسيطة من الحواف، بتنجح أكثر مع خلفية موحدة اللون، ومو ذكاء اصطناعي.\n" +
+                "• قص الخلفية ذكي بالذكاء الاصطناعي على تلفونك (ML Kit): أول مرة ممكن ينزّل النموذج عبر خدمات Google، وبعدها دون إنترنت، ومعه فرشاة إصلاح وتراجع.\n" +
                 "• حتى 4 شخصيات بالمشهد، أكثر من هيك بيبطّئ الرندر والمعاينة.",
                 fontSize = 13.sp)
         }
@@ -691,29 +692,112 @@ private fun ImportCharacterScreen(
         mutableStateOf<Bitmap?>(editing?.let { StudioStore.loadImage(context, it.imageFile) })
     }
     var processed by remember { mutableStateOf<Bitmap?>(original) }
-    var removeBg by remember { mutableStateOf(editing == null) }
+    // cut modes: 0 smart AI (default), 1 simple edge, 2 no cut
+    var cutMode by remember { mutableIntStateOf(if (editing == null) 0 else 2) }
     var sensitivity by remember { mutableFloatStateOf(0.45f) }
+    var threshold by remember { mutableFloatStateOf(0.5f) }
+    var feather by remember { mutableFloatStateOf(2f) }
+    var edgeAdjust by remember { mutableFloatStateOf(0f) }
+    var spill by remember { mutableFloatStateOf(0.6f) }
+    var holeFill by remember { mutableStateOf(true) }
+    var largestOnly by remember { mutableStateOf(true) }
     var crop by remember { mutableFloatStateOf(0f) }
     var halfBody by remember { mutableStateOf(editing?.halfBody ?: false) }
     var joints by remember { mutableStateOf(editing?.joints ?: defaultJoints()) }
-    var step by remember { mutableIntStateOf(0) } // 0 image, 1..13 joints
+    var step by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var cutStatus by remember { mutableStateOf("") }
+    var cutFailed by remember { mutableStateOf(false) }
+    var baseConf by remember { mutableStateOf<FloatArray?>(null) }
+    var alphaMask by remember { mutableStateOf<FloatArray?>(null) }
+    var croppedBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var undoStack by remember { mutableStateOf<List<FloatArray>>(emptyList()) }
+    var redoStack by remember { mutableStateOf<List<FloatArray>>(emptyList()) }
+    var brushMode by remember { mutableIntStateOf(0) } // 0 off, 1 erase, 2 restore, 3 pan
+    var brushSize by remember { mutableFloatStateOf(0.06f) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var previewBg by remember { mutableIntStateOf(0) } // 0 checker, 1 dark, 2 white, 3 green, 4 blue
+    var cutJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    fun reprocess() {
-        val src = original ?: return
-        busy = true
+    fun cropSrc(src: Bitmap): Bitmap {
+        var bmp = src
+        if (crop > 0.01f) {
+            val mx = (bmp.width * crop).toInt(); val my = (bmp.height * crop).toInt()
+            if (bmp.width - 2 * mx > 40 && bmp.height - 2 * my > 40)
+                bmp = Bitmap.createBitmap(bmp, mx, my, bmp.width - 2 * mx, bmp.height - 2 * my)
+        }
+        return bmp
+    }
+    fun applyAlpha() {
+        val src = croppedBmp ?: return
+        val alpha = alphaMask ?: return
         scope.launch {
             processed = withContext(Dispatchers.Default) {
-                var bmp = src
-                if (crop > 0.01f) {
-                    val mx = (bmp.width * crop).toInt(); val my = (bmp.height * crop).toInt()
-                    if (bmp.width - 2 * mx > 40 && bmp.height - 2 * my > 40)
-                        bmp = Bitmap.createBitmap(bmp, mx, my, bmp.width - 2 * mx, bmp.height - 2 * my)
-                }
-                if (removeBg) removeBackground(bmp, sensitivity) else bmp
+                SmartCutout.applyMask(src, alpha, spill)
             }
-            busy = false
+        }
+    }
+    fun refineFromBase() {
+        val src = croppedBmp ?: return
+        val conf = baseConf ?: return
+        scope.launch {
+            val alpha = withContext(Dispatchers.Default) {
+                MaskOps.refine(conf, src.width, src.height, threshold,
+                    feather.toInt(), edgeAdjust.toInt(), holeFill, largestOnly)
+            }
+            alphaMask = alpha; undoStack = emptyList(); redoStack = emptyList()
+            applyAlpha()
+        }
+    }
+    fun runCut() {
+        val src0 = original ?: return
+        cutJob?.cancel()
+        cutJob = scope.launch {
+            busy = true; cutFailed = false
+            val src = cropSrc(src0); croppedBmp = src
+            try {
+                when (cutMode) {
+                    0 -> {
+                        RenderKeepAliveService.start(context, "عم نقصّ الخلفية بالذكاء الاصطناعي...")
+                        val result = SmartCutout.segment(context, src) { s -> cutStatus = s }
+                        baseConf = result.confidence
+                        cutStatus = result.engineLabel +
+                            if (result.note.isNotEmpty()) "\n" + result.note else ""
+                        refineFromBase()
+                    }
+                    1 -> {
+                        cutStatus = "قص بسيط من الحواف (مو ذكاء اصطناعي) — بينفع للخلفيات الموحدة بس."
+                        val simple = withContext(Dispatchers.Default) {
+                            removeBackground(src, sensitivity)
+                        }
+                        val px = IntArray(simple.width * simple.height)
+                        simple.getPixels(px, 0, simple.width, 0, 0, simple.width, simple.height)
+                        val alpha = FloatArray(px.size) {
+                            android.graphics.Color.alpha(px[it]) / 255f
+                        }
+                        baseConf = MaskOps.resample(alpha, simple.width, simple.height,
+                            src.width, src.height)
+                        refineFromBase()
+                    }
+                    else -> {
+                        cutStatus = "بلا قص — الصورة متل ما هي."
+                        baseConf = FloatArray(src.width * src.height) { 1f }
+                        alphaMask = baseConf; applyAlpha()
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cutStatus = "أُلغي القص. اضغط «أعد القص» لتجرّب من جديد."
+            } catch (e: Exception) {
+                cutFailed = true
+                cutStatus = "تعذّر القص الذكي: ${e.message ?: e.javaClass.simpleName}. " +
+                    "تأكد من الإنترنت وخدمات Google أول مرة، أو استعمل القص البسيط أو الفرشاة."
+            } finally {
+                busy = false
+                RenderKeepAliveService.stop(context)
+            }
         }
     }
     val picker = rememberLauncherForActivityResult(
@@ -732,12 +816,22 @@ private fun ImportCharacterScreen(
                         }
                     }
                     if (bmp == null) error = "تعذّرت قراءة الصورة، جرّب PNG أو JPG."
-                    else { original = bmp; joints = defaultJoints(); reprocess() }
+                    else {
+                        original = bmp; joints = defaultJoints()
+                        baseConf = null; alphaMask = null
+                        undoStack = emptyList(); redoStack = emptyList()
+                        zoom = 1f; panX = 0f; panY = 0f
+                    }
                 } catch (e: Exception) { error = "تعذّرت قراءة الصورة: ${e.message}" }
             }
         }
     }
-    LaunchedEffect(removeBg, sensitivity, crop) { if (original != null) reprocess() }
+    LaunchedEffect(original, crop, cutMode) { if (original != null) runCut() }
+    LaunchedEffect(sensitivity) { if (original != null && cutMode == 1) runCut() }
+    LaunchedEffect(threshold, feather, edgeAdjust, holeFill, largestOnly) {
+        if (baseConf != null && cutMode != 2) refineFromBase()
+    }
+    LaunchedEffect(spill) { if (alphaMask != null) applyAlpha() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -746,7 +840,9 @@ private fun ImportCharacterScreen(
             Text("🖼️ ضع شخصيتك", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         Text("صورة جسم كامل واقف من الأمام تعطي أحسن نتيجة. " +
-            "PNG بخلفية شفافة ممتازة، والصورة العادية بنشيل خلفيتها محلياً ببساطة.",
+            "القص الذكي بالذكاء الاصطناعي بيشتغل على تلفونك: أول مرة ممكن ينزّل " +
+            "النموذج عبر خدمات Google (إنترنت مرة واحدة)، وبعدها دون إنترنت. " +
+            "إذا ضل شي من الخلفية أو انقص شي منك، صلّحه بالفرشاة تحت.",
             fontSize = 13.sp)
         if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(8.dp))
@@ -768,9 +864,10 @@ private fun ImportCharacterScreen(
                         contentScale = ContentScale.Fit)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (busy) "بعد (عم نعالج...)" else "بعد", fontSize = 12.sp)
+                    Text(if (busy) "بعد (عم نقصّ...)" else "بعد", fontSize = 12.sp)
                     Box(Modifier.fillMaxWidth().aspectRatio(0.75f)
-                        .background(Color(0xFF37474F), RoundedCornerShape(12.dp))) {
+                        .clip(RoundedCornerShape(12.dp))) {
+                        CheckerBackground(previewBg, Modifier.fillMaxSize())
                         processed?.let {
                             Image(it.asImageBitmap(), "بعد", Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit)
@@ -778,23 +875,141 @@ private fun ImportCharacterScreen(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(removeBg, { removeBg = it })
-                Text("إزالة الخلفية من الحواف (بسيطة، مو ذكاء اصطناعي)", fontSize = 13.sp)
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (cutStatus.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(cutStatus, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (busy) OutlinedButton(onClick = { cutJob?.cancel() }) {
+                                Text("إلغاء القص")
+                            }
+                            OutlinedButton(onClick = { runCut() }, enabled = !busy) {
+                                Text("أعد القص الذكي")
+                            }
+                            if (cutFailed) OutlinedButton(onClick = { cutMode = 1 }) {
+                                Text("استعمل القص البسيط")
+                            }
+                        }
+                    }
+                }
             }
-            if (removeBg) {
-                Text("حساسية إزالة الخلفية: ${(sensitivity * 100).toInt()}%", fontSize = 13.sp)
+            SectionTitle("طريقة القص")
+            ChipRow(listOf("✨ قص ذكي بالذكاء الاصطناعي", "قص بسيط من الحواف", "بلا قص"),
+                cutMode) { cutMode = it }
+            if (cutMode == 0) {
+                Text("حساسية القص الذكي: ${(threshold * 100).toInt()}% " +
+                    "(أعلى يعني قصّ أكثر من الحواف)", fontSize = 13.sp)
+                Slider(threshold, { threshold = it }, valueRange = 0.15f..0.85f)
+                Text("تنعيم الحواف: ${feather.toInt()}", fontSize = 13.sp)
+                Slider(feather, { feather = it }, valueRange = 0f..6f, steps = 5)
+                Text("قصّ / توسيع الحواف: ${edgeAdjust.toInt()} " +
+                    "(سالب بيقصّ هالة الخلفية، موجب بيرجع تفاصيل)", fontSize = 13.sp)
+                Slider(edgeAdjust, { edgeAdjust = it }, valueRange = -3f..3f, steps = 5)
+                Text("تنظيف لون الخلفية عن الحواف: ${(spill * 100).toInt()}%",
+                    fontSize = 13.sp)
+                Slider(spill, { spill = it }, valueRange = 0f..1f)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(largestOnly, { largestOnly = it })
+                    Text("الشخص الأكبر بس (بيشيل القوارب والبحر والعناصر التانية)",
+                        fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(holeFill, { holeFill = it })
+                    Text("ملء الثقوب داخل الجسم والقميص", fontSize = 13.sp)
+                }
+            }
+            if (cutMode == 1) {
+                Text("حساسية القص البسيط: ${(sensitivity * 100).toInt()}%", fontSize = 13.sp)
                 Slider(sensitivity, { sensitivity = it }, valueRange = 0f..1f)
             }
-            Text("قصّ الحواف: ${(crop * 100).toInt()}%", fontSize = 13.sp)
+            Text("قصّ حواف الصورة: ${(crop * 100).toInt()}%", fontSize = 13.sp)
             Slider(crop, { crop = it }, valueRange = 0f..0.35f)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    original = original?.let { rotateBitmap(it, 90f) }; reprocess()
+                    original = original?.let { rotateBitmap(it, 90f) }
+                    baseConf = null; alphaMask = null
                 }) { Text("⟳ تدوير") }
                 OutlinedButton(onClick = {
-                    original = original?.let { flipBitmap(it) }; reprocess()
+                    original = original?.let { flipBitmap(it) }
+                    baseConf = null; alphaMask = null
                 }) { Text("⇋ قلب") }
+            }
+            SectionTitle("معاينة وإصلاح بالفرشاة")
+            Text("خلفية المعاينة:", fontSize = 13.sp)
+            ChipRow(listOf("مربعات شفافة", "غامقة", "بيضاء", "خضراء", "زرقاء"),
+                previewBg) { previewBg = it }
+            ChipRow(listOf("بلا فرشاة", "🧽 امسح خلفية", "🖌️ ارجع تفاصيل", "✋ حرّك الصورة"),
+                brushMode) { brushMode = it }
+            if (brushMode == 1 || brushMode == 2) {
+                Text("حجم الفرشاة: ${(brushSize * 100).toInt()}%", fontSize = 13.sp)
+                Slider(brushSize, { brushSize = it }, valueRange = 0.015f..0.2f)
+            }
+            Text("تكبير المعاينة: ${String.format("%.1f", zoom)}x", fontSize = 13.sp)
+            Slider(zoom, { zoom = it }, valueRange = 1f..3.5f)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    val cur = alphaMask; val prev = undoStack.lastOrNull()
+                    if (cur != null && prev != null) {
+                        redoStack = redoStack + listOf(cur)
+                        undoStack = undoStack.dropLast(1)
+                        alphaMask = prev; applyAlpha()
+                    }
+                }, enabled = undoStack.isNotEmpty()) { Text("↩ تراجع") }
+                OutlinedButton(onClick = {
+                    val cur = alphaMask; val next = redoStack.lastOrNull()
+                    if (cur != null && next != null) {
+                        undoStack = undoStack + listOf(cur)
+                        redoStack = redoStack.dropLast(1)
+                        alphaMask = next; applyAlpha()
+                    }
+                }, enabled = redoStack.isNotEmpty()) { Text("↪ إعادة") }
+                OutlinedButton(onClick = { refineFromBase() },
+                    enabled = baseConf != null) { Text("إعادة القص الأصلي") }
+            }
+            processed?.let { bmp ->
+                Box(Modifier.fillMaxWidth()
+                    .aspectRatio(bmp.width.toFloat() / bmp.height)
+                    .clip(RoundedCornerShape(14.dp))
+                    .pointerInput(brushMode, zoom) {
+                        if (brushMode == 0) return@pointerInput
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                if (brushMode == 1 || brushMode == 2) {
+                                    alphaMask?.let { undoStack = (undoStack + listOf(it)).takeLast(20) }
+                                    redoStack = emptyList()
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (brushMode == 3) {
+                                    panX += dragAmount.x; panY += dragAmount.y
+                                } else if (brushMode == 1 || brushMode == 2) {
+                                    val src = croppedBmp; val alpha = alphaMask
+                                    if (src != null && alpha != null) {
+                                        val nx = ((change.position.x - panX - size.width / 2f) / zoom +
+                                            size.width / 2f) / size.width
+                                        val ny = ((change.position.y - panY - size.height / 2f) / zoom +
+                                            size.height / 2f) / size.height
+                                        alphaMask = MaskOps.brush(alpha, src.width, src.height,
+                                            nx * src.width, ny * src.height,
+                                            brushSize * src.width / zoom, brushMode == 2)
+                                        applyAlpha()
+                                    }
+                                }
+                            })
+                    }) {
+                    CheckerBackground(previewBg, Modifier.fillMaxSize())
+                    Image(bmp.asImageBitmap(), "معاينة القص",
+                        Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = zoom; scaleY = zoom
+                            translationX = panX; translationY = panY
+                        }, contentScale = ContentScale.FillBounds)
+                }
+                Text("امسح أي بقايا بحر أو قوارب، وارجع أي جزء انقصّ من القبعة أو القميص. " +
+                    "كبّر وحرّك لتشتغل على الحواف بدقة.", fontSize = 12.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(halfBody, { halfBody = it })
@@ -830,7 +1045,6 @@ private fun ImportCharacterScreen(
                     Image(bmp.asImageBitmap(), "الشخصية", Modifier.fillMaxSize(),
                         contentScale = ContentScale.FillBounds)
                     Canvas(Modifier.fillMaxSize()) {
-                        // skeleton lines
                         val pairs = listOf(
                             Joint.NECK to Joint.SHOULDER_L, Joint.SHOULDER_L to Joint.ELBOW_L,
                             Joint.ELBOW_L to Joint.WRIST_L, Joint.NECK to Joint.SHOULDER_R,
@@ -871,6 +1085,7 @@ private fun ImportCharacterScreen(
             Button(onClick = {
                 val bmp = processed
                 if (bmp == null) { error = "اختر صورة أولاً."; return@Button }
+                if (busy) { error = "استنى يخلص القص أولاً."; return@Button }
                 scope.launch {
                     val fileName = withContext(Dispatchers.IO) {
                         StudioStore.saveImage(context, bmp, "char-")
@@ -887,6 +1102,34 @@ private fun ImportCharacterScreen(
         }
     }
 }
+
+@Composable
+private fun CheckerBackground(kind: Int, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        when (kind) {
+            1 -> drawRect(Color(0xFF263238))
+            2 -> drawRect(Color.White)
+            3 -> drawRect(Color(0xFF00C853))
+            4 -> drawRect(Color(0xFF2962FF))
+            else -> {
+                val cell = 28f
+                var y = 0f; var row = 0
+                while (y < size.height) {
+                    var x = 0f; var col = 0
+                    while (x < size.width) {
+                        drawRect(
+                            if ((row + col) % 2 == 0) Color(0xFFECEFF1) else Color(0xFF90A4AE),
+                            topLeft = Offset(x, y),
+                            size = androidx.compose.ui.geometry.Size(cell, cell))
+                        x += cell; col++
+                    }
+                    y += cell; row++
+                }
+            }
+        }
+    }
+}
+
 
 private fun rotateBitmap(src: Bitmap, deg: Float): Bitmap {
     val m = Matrix().apply { postRotate(deg) }
@@ -1652,7 +1895,7 @@ private fun GuideTab() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
         Text("📖 دليل استوديو القصص", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         val steps = listOf(
-            "1) شخصيتك أولاً" to "من «شخصياتي»: اضغط «ضع شخصيتك» واختر صورة جسم كامل، شيل الخلفية بالحساسية، وبعدها حرّك نقاط المفاصل الحمراء على الرقبة والكتفين والمرفقين والمعصمين والوركين والركبتين والكاحلين، واحفظ. أو «صمّم شخصية» واختار النوع والألوان والملابس والقبعة.",
+            "1) شخصيتك أولاً" to "من «شخصياتي»: اضغط «ضع شخصيتك» واختر صورة جسم كامل، خلّي القص الذكي يشتغل وصلّح بالفرشاة إذا لزم، وبعدها حرّك نقاط المفاصل الحمراء على الرقبة والكتفين والمرفقين والمعصمين والوركين والركبتين والكاحلين، واحفظ. أو «صمّم شخصية» واختار النوع والألوان والملابس والقبعة.",
             "2) صمّم المكان" to "من «أماكني»: اختر طبيعة أو متجر أو منزل أو ورشة أو مقهى أو مكتب أو شارع أو بحر، وبدّل وقت اليوم والألوان والعناصر، أو ارفع صورة مكان من عندك، واحفظه باسمك.",
             "3) مشهد سريع" to "من «مشهد سريع» عدّل المشهد: ضيف حتى 4 شخصيات، لكل وحدة موضع وحجم وحركات بالتسلسل وتعبير وحوار بصوت مختلف، واختار الكاميرا والطقس والعناصر والمؤثرات، وعاين مباشرة، وبعدها أخرج MP4.",
             "4) مسلسل أو فيلم أو دعاية" to "من «استوديو القصص» أنشئ مشروعاً أو افتح قالباً جاهزاً (قصة أطفال، إعلان حدادة، درس، كوميديا). ضيف حلقات، وبكل حلقة مشاهد مرتبة بالخط الزمني: رتّبها وانسخها واحذفها وعدّل مدتها، واكتب عنوان البداية والنهاية والاعتمادات وشعار الدعاية.",

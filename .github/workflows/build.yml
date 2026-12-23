@@ -41,12 +41,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.3.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.4.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v1.3.apk
+          path: Arabic-Cinematic-Engine-v1.4.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -54,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.3 Arabic-Cinematic-Engine-v1.3.apk \
-            --title "محرك الوثائقي العربي v1.3" \
-            --notes "الإصدار 1.3: تحريك الشخصيات واستوديو القصص — شخصيتك من صورة أو تصميمك، أماكن مصممة، أكثر من شخصية وحوار متبادل، مسلسل وفيلم قصير ودعاية بمشاهد وحلقات، قوالب قصص ونسخ احتياطي ودليل عربي." \
-            || gh release upload v1.3 Arabic-Cinematic-Engine-v1.3.apk --clobber
+          gh release create v1.4 Arabic-Cinematic-Engine-v1.4.apk \
+            --title "محرك الوثائقي العربي v1.4" \
+            --notes "الإصدار 1.4: قص خلفية احترافي بالذكاء الاصطناعي على الهاتف (ML Kit Subject Segmentation + Selfie مدمج احتياط)، تنقية حواف وفرشاة إصلاح وتراجع، معاينة مربعات شفافة وتكبير، وشغل بالخلفية بخدمة أمامية." \
+            || gh release upload v1.4 Arabic-Cinematic-Engine-v1.4.apk --clobber

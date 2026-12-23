@@ -116,10 +116,12 @@ class MainActivity : ComponentActivity() {
                             if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         },
-                        notifyProgress = { phase, progress -> showProgressNotification(phase, progress) },
-                        clearNotification = {
-                            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
-                        }
+                        notifyProgress = { phase, progress ->
+                            // Foreground service: render/batch keeps working
+                            // when leaving the app or locking the phone.
+                            RenderKeepAliveService.start(this@MainActivity, phase, progress)
+                        },
+                        clearNotification = { RenderKeepAliveService.stop(this@MainActivity) }
                     )
                 }
             }
@@ -1342,6 +1344,35 @@ private fun HelpScreen(onExample: (String) -> Unit) {
         Text(
             "فيديوهاتي فيها مصغرات ومدد، والتشغيل داخل التطبيق مع تقديم وسرعة وتكرار وكتم وملء شاشة واستئناف. " +
                 "مشاريعي بتحفظ الأمر والنص والإعدادات. ومع كل فيديو بيطلع SRT وغلاف PNG.",
+            fontSize = 15.sp
+        )
+        Text("الشغل بالخلفية والبطارية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(
+            "الإخراج والدفعات وتنزيل نموذج القص بيشتغلوا بالخلفية بخدمة أمامية وإشعار، " +
+                "ففيك تطلع من التطبيق أو تقفل تلفونك والشغل بيكمّل. إذا تلفونك بيقتل " +
+                "التطبيقات بقوة لتوفير البطارية، اسمح للمحرك بالعمل دون قيود: " +
+                "إعدادات الهاتف ← التطبيقات ← محرك الوثائقي العربي ← البطارية ← دون قيود.",
+            fontSize = 15.sp
+        )
+        val helpContext = LocalContext.current
+        OutlinedButton(onClick = {
+            try {
+                helpContext.startActivity(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e: Exception) {
+                try {
+                    helpContext.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + helpContext.packageName)))
+                } catch (e2: Exception) {}
+            }
+        }) { Text("افتح إعدادات البطارية") }
+        Text("قص الخلفية الذكي", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(
+            "بقسم الشخصيات ← ضع شخصيتك، القص الذكي بالذكاء الاصطناعي بيشتغل على تلفونك. " +
+                "أول مرة ممكن ينزّل النموذج عبر خدمات Google (إنترنت مرة واحدة)، وبعدها دون إنترنت. " +
+                "عدّل الحساسية وتنعيم الحواف وقص/توسيع الحواف، وشوف النتيجة على مربعات شفافة " +
+                "أو خلفية خضراء، وصلّح أي بقايا بالفرشاة مع تراجع وإعادة.",
             fontSize = 15.sp
         )
         Text("حدود صريحة وخطوات جاية", fontWeight = FontWeight.Bold, fontSize = 18.sp)
