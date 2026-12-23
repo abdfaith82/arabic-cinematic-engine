@@ -53,7 +53,12 @@ object MaskOps {
             repeat((-edgeAdjust).coerceAtMost(4)) { m = erode(m, w, h) }
             alpha = FloatArray(conf.size) { if (m[it]) alpha[it] else 0f }
         }
-        if (feather > 0) alpha = blur(alpha, w, h, feather.coerceAtMost(6))
+        if (feather > 0) {
+            // Blend with the unblurred alpha so thin details (hat brim,
+            // hair) keep their strength while edges still soften.
+            val blurred = blur(alpha, w, h, feather.coerceAtMost(6))
+            alpha = FloatArray(alpha.size) { 0.55f * alpha[it] + 0.45f * blurred[it] }
+        }
         return alpha
     }
 
