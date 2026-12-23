@@ -209,8 +209,6 @@ fun storyTemplates(): List<StoryProject> {
     return listOf(kids, ad, lesson, comedy)
 }
 
-// small helper so templates read naturally
-private fun ActionKind.THINK to 4f: Pair<ActionKind, Float> = ActionKind.THINK to 4f
 
 /* ---------------- rendering ---------------- */
 
