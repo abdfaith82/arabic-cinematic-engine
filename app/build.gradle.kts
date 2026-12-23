@@ -12,8 +12,8 @@ android {
         applicationId = "com.abd.cinematicengine"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
     }
 
     signingConfigs {
@@ -87,5 +87,7 @@ dependencies {
     // ~13.3MB official) + Face Detection unbundled via Play services.
     implementation("com.google.mlkit:pose-detection-accurate:18.0.0-beta5")
     implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
+    // v1.6 own models runtime (Apache-2.0, mobile package, ORT format)
+    implementation("com.microsoft.onnxruntime:onnxruntime-mobile:1.18.0")
     testImplementation("junit:junit:4.13.2")
 }

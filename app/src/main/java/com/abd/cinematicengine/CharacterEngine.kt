@@ -181,7 +181,7 @@ fun poseAt(
     val p = (local / max(0.1f, seg.durSec)).coerceIn(0f, 1f)
     val env = smooth(min(p * 4f, (1f - p) * 4f).coerceIn(0f, 1f)) // in/out envelope
     val w = (2 * PI * speed).toFloat()
-    val blink = if ((t * 0.45f) % 1f > 0.96f) 1f else 0f
+    val blink = FaceRetarget.blinkAt(t) // v1.6 وجه عبد: natural blink curve
     val base = Pose(mouth = speakingAmp, blink = blink)
     val legsAllowed = !halfBody
     return when (seg.kind) {

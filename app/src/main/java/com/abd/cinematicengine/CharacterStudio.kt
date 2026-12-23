@@ -84,7 +84,7 @@ import kotlin.math.min
 private enum class StudioTab(val label: String) {
     ONE_BUTTON("🎬 قصة بضغطة واحدة"), CHARACTERS("🎭 شخصياتي"),
     PLACES("🏠 أماكني"), SCENE("🎬 مشهد سريع"),
-    PROJECTS("📺 استوديو القصص"), GUIDE("📖 الدليل")
+    PROJECTS("📺 استوديو القصص"), MODELS("🧠 نماذجي"), GUIDE("📖 الدليل")
 }
 private enum class StudioSub { NONE, IMPORT, DESIGN, PLACE_EDIT, PROJECT, SCENE_EDIT }
 
@@ -478,6 +478,7 @@ fun CharacterStudioScreen(
                             places = StudioStore.loadPlaces(context)
                             projects = StudioStore.loadProjects(context)
                         })
+                    StudioTab.MODELS -> OwnModelsTab(onMessage = { message = it })
                     StudioTab.GUIDE -> GuideTab()
                 }
             }

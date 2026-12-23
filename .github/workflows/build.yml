@@ -41,12 +41,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.5.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.6.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v1.5.apk
+          path: Arabic-Cinematic-Engine-v1.6.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -54,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.5 Arabic-Cinematic-Engine-v1.5.apk \
-            --title "محرك الوثائقي العربي v1.5" \
-            --notes "الإصدار 1.5: قصة بضغطة واحدة (أونلاين مجاني بمفتاحك/نموذج Qwen محلي اختياري/قوالب ذكية)، مفاصل تلقائية ML Kit Pose ووجه، بارالاكس 2.5D، مزامنة فم من الصوت وترجمة SRT، وشغل بالخلفية." \
-            || gh release upload v1.5 Arabic-Cinematic-Engine-v1.5.apk --clobber
+          gh release create v1.6 Arabic-Cinematic-Engine-v1.6.apk \
+            --title "محرك الوثائقي العربي v1.6" \
+            --notes "الإصدار 1.6: نماذج عبد من الصفر: صوت عربي Pilot مدرَّب من الصفر، وجه واقعي بتشويه شبكي، نموذج عمق خاص — برخص آمنة، مع قصة بضغطة واحدة وشغل بالخلفية." \
+            || gh release upload v1.6 Arabic-Cinematic-Engine-v1.6.apk --clobber
