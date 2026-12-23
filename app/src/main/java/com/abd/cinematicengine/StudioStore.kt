@@ -164,7 +164,7 @@ fun storyTemplates(): List<StoryProject> {
                 actor("builtin-cat", 0.40f, "هيدي ورشتي، هون بصنع كل شي حلو.",
                     ActionKind.POINT to 3f, ActionKind.TALK to 5f, pitch = 0.95f),
                 actor("tpl-rabbit", 0.70f, "واو! علّمني كيف بتصنع حدوة الحصان!",
-                    ActionKind.SURPRISED_ACT(), pitch = 1.3f, expr = Expression.SURPRISED, flip = true)
+                    ActionKind.THINK to 4f, pitch = 1.3f, expr = Expression.SURPRISED, flip = true)
             ), effects = setOf("شرر"))
         ))))
     val ad = StoryProject(
@@ -210,7 +210,7 @@ fun storyTemplates(): List<StoryProject> {
 }
 
 // small helper so templates read naturally
-private fun ActionKind.SURPRISED_ACT(): Pair<ActionKind, Float> = ActionKind.THINK to 4f
+private fun ActionKind.THINK to 4f: Pair<ActionKind, Float> = ActionKind.THINK to 4f
 
 /* ---------------- rendering ---------------- */
 
