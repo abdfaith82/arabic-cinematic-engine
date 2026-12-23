@@ -134,7 +134,8 @@ data class SceneDef(
     val camera: CameraKind = CameraKind.WIDE, val transition: TransitionKind2 = TransitionKind2.FADE,
     val weather: WeatherKind = WeatherKind.NONE, val props: List<PropKind> = emptyList(),
     val effects: Set<String> = setOf("شرر"), val bubbles: Boolean = true,
-    val caption: String = ""
+    val caption: String = "",
+    val parallax25d: Boolean = true // v1.5 layered depth camera
 )
 data class EpisodeDef(val id: String, val title: String, val scenes: List<SceneDef> = emptyList())
 enum class ProjectKind(val label: String) { SERIES("مسلسل"), FILM("فيلم قصير"), AD("دعاية") }
