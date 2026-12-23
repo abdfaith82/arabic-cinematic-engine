@@ -48,7 +48,9 @@ android {
     // Other ABIs install and run everything else; local model says so.
     ndkVersion = "26.3.11579264"
     defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // v1.5 arm64 only: Pose Accurate + llama.cpp native libs for 3 ABIs
+        // measured 59MB universal; Abd's phone is arm64, keep download sane.
+        ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake { cppFlags += "-O3" }
         }
@@ -60,6 +62,7 @@ android {
         }
     }
     packaging {
+        jniLibs { useLegacyPackaging = false }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
