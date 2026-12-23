@@ -57,8 +57,9 @@ object ArabicG2P {
                     out.add("a"); out.add("l"); i += 2
                 }
                 c == 'ّ' -> { // shadda: geminate previous consonant
-                    val prev = out.lastOrNull()
-                    if (prev != null && prev !in listOf("|", "‖")) out.add(prev)
+                    val vowels = setOf("a", "i", "u", "aː", "an", "un", "in")
+                    val idx = out.indexOfLast { it !in vowels && it != "|" && it != "‖" }
+                    if (idx >= 0) out.add(idx + 1, out[idx])
                     i++
                 }
                 c in vowel -> { vowel[c]?.takeIf { it.isNotEmpty() }?.let(out::add); i++ }
