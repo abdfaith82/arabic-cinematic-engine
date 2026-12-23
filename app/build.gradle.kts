@@ -12,8 +12,8 @@ android {
         applicationId = "com.abd.cinematicengine"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     signingConfigs {
@@ -44,6 +44,21 @@ android {
     buildFeatures {
         compose = true
     }
+    // v1.5 optional local story model: llama.cpp JNI, arm64 only.
+    // Other ABIs install and run everything else; local model says so.
+    ndkVersion = "26.3.11579264"
+    defaultConfig {
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        externalNativeBuild {
+            cmake { cppFlags += "-O3" }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("native/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -65,5 +80,9 @@ dependencies {
     // Bundled Selfie was measured at a 90MB APK (native ~21MB/ABI) and
     // rejected for mobile data; simple cut + brush is the fallback.
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    // v1.5 realistic animation: Pose Accurate (33 landmarks, bundled,
+    // ~13.3MB official) + Face Detection unbundled via Play services.
+    implementation("com.google.mlkit:pose-detection-accurate:18.0.0-beta5")
+    implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
     testImplementation("junit:junit:4.13.2")
 }

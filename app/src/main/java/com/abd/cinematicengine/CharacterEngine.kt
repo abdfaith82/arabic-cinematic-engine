@@ -360,7 +360,7 @@ object StudioCodec {
         s.camera.name, s.transition.name, s.weather.name,
         s.props.joinToString("+") { it.name },
         s.effects.joinToString("+") { b64(it) }, if (s.bubbles) "1" else "0",
-        b64(s.caption)).joinToString("^")
+        b64(s.caption), if (s.parallax25d) "1" else "0").joinToString("^")
     private fun decScene(s: String): SceneDef? {
         val p = s.split("^"); if (p.size < 12) return null
         return try {
@@ -1357,7 +1357,9 @@ fun drawSceneFrame(
     val anyWalk = scene.actors.any { a ->
         a.actions.any { it.kind == ActionKind.WALK || it.kind == ActionKind.JOG }
     }
-    val parallax = if (anyWalk) sin(t * 2.2f) * w * 0.012f else sin(t * 0.5f) * w * 0.004f
+    val drift = if (scene.parallax25d) Parallax25.cameraDrift(t, dur) else 0f
+    val parallax = (if (anyWalk) sin(t * 2.2f) * w * 0.012f else sin(t * 0.5f) * w * 0.004f) +
+        Parallax25.backgroundOffsetPx(drift, w) * 2.2f
     c.save()
     c.translate(w / 2f + camDx, h / 2f + camDy)
     c.scale(camScale, camScale)
@@ -1377,7 +1379,7 @@ fun drawSceneFrame(
         val pose = poseAt(actor.actions, localT, speed, def.halfBody, amp,
             def.kind == CharKind.BUILTIN_CAT)
         val heightPx = h * 0.62f * actor.scale
-        val cx = actor.x * w
+        val cx = actor.x * w + Parallax25.layerOffsetPx(drift, actor.layer, w)
         val groundY = h * 0.94f - (actor.layer.coerceIn(-2, 2)) * h * 0.012f
         CharacterPainter.draw(c, bmp, def, pose, cx, groundY, heightPx, actor.flip,
             actor.expression, amp > 0.03f, catViews)
@@ -1385,6 +1387,14 @@ fun drawSceneFrame(
         if (scene.bubbles && !bubble.isNullOrBlank()) {
             drawBubble(c, w, h, bubble, cx, groundY - heightPx)
         }
+    }
+    // light/color match with place time of day (v1.5 realism)
+    when (place.dayTime) {
+        DayTime.SUNSET -> c.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
+            paint(0x1FFF8F00.toInt()))
+        DayTime.NIGHT -> c.drawRect(0f, 0f, w.toFloat(), h.toFloat(),
+            paint(0x261A237E.toInt()))
+        DayTime.DAY -> Unit
     }
     drawEffects(c, w, h, scene.effects, t)
     drawWeather(c, w, h, scene.weather, t)

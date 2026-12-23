@@ -212,7 +212,8 @@ fun storyTemplates(): List<StoryProject> {
 
 /* ---------------- rendering ---------------- */
 
-data class SpeakWindow(val charId: String, val start: Double, val end: Double, val text: String)
+data class SpeakWindow(val charId: String, val start: Double, val end: Double,
+                       val text: String, val envelope: FloatArray = FloatArray(0))
 
 fun drawTitleCard(c: Canvas, w: Int, h: Int, title: String, subtitle: String,
                   logo: String, t: Float, place: PlaceDef?, workshop: Bitmap?) {
@@ -311,7 +312,8 @@ suspend fun renderStory(
         sceneStarts.add(cursor); sceneDurs.add(dur)
         voicePlaced.add(cursor + 0.4 to overridePcm)
         val aid = overrideActorId ?: scenes[0].actors.firstOrNull()?.charId ?: ""
-        windows.add(SpeakWindow(aid, cursor + 0.4, cursor + 0.4 + overridePcm.size / 44100.0, ""))
+        windows.add(SpeakWindow(aid, cursor + 0.4, cursor + 0.4 + overridePcm.size / 44100.0, "",
+            LipSync.envelope(overridePcm)))
         cursor += dur
     } else {
         for ((si, scene) in scenes.withIndex()) {
@@ -322,12 +324,14 @@ suspend fun renderStory(
                 onProgress("عم نولّد حوار المشهد ${si + 1}...", 0.05f + 0.15f * si / max(1, scenes.size))
                 val audios = voiceEngine.synthesizeSegments(
                     listOf(actor.dialogue), voice, 1.0f, actor.voicePitch) { _, _ -> }
-                val pcm = audios.firstOrNull()?.pcm ?: FloatArray(0)
+                val rawPcm = audios.firstOrNull()?.pcm ?: FloatArray(0)
+                val pcm = normalizeLoudness(rawPcm)
                 val dur = pcm.size / 44100.0
                 if (dur > 0.1) {
                     voicePlaced.add(cursor + sceneCursor to pcm)
                     windows.add(SpeakWindow(actor.charId, cursor + sceneCursor,
-                        cursor + sceneCursor + dur, actor.dialogue))
+                        cursor + sceneCursor + dur, actor.dialogue,
+                        LipSync.envelope(pcm)))
                     sceneCursor += dur + 0.35
                 }
             }
@@ -371,8 +375,11 @@ suspend fun renderStory(
                 val bubbles = HashMap<String, String>()
                 for (win in windows) {
                     if (t in win.start..win.end) {
-                        speaking[win.charId] =
-                            (0.5f + 0.38f * sin((t * 17.0).toFloat())).coerceIn(0.1f, 1f)
+                        // v1.5 lip-sync from real audio envelope (approx,
+                        // not phoneme-perfect); sine only as fallback.
+                        val envAmp = LipSync.ampAt(win.envelope, win.start, t)
+                        speaking[win.charId] = if (win.envelope.isNotEmpty()) envAmp
+                        else (0.5f + 0.38f * sin((t * 17.0).toFloat())).coerceIn(0.1f, 1f)
                         if (win.text.isNotBlank()) bubbles[win.charId] = win.text
                     }
                 }
@@ -400,6 +407,37 @@ suspend fun renderStory(
             }
         }
     }
+    // captions sidecar (SRT) beside the MP4, timed from real dialogue
+    try {
+        val srt = File(outFile.parentFile, outFile.nameWithoutExtension + ".srt")
+        fun ts(sec: Double): String {
+            val ms = (sec * 1000).toLong()
+            return String.format("%02d:%02d:%02d,%03d", ms / 3600000,
+                (ms / 60000) % 60, (ms / 1000) % 60, ms % 1000)
+        }
+        val sb = StringBuilder(); var n = 1
+        for (win in windows) {
+            if (win.text.isBlank()) continue
+            val speaker = defs[win.charId]?.name ?: ""
+            sb.append(n++).append("\n").append(ts(win.start)).append(" --> ")
+                .append(ts(win.end)).append("\n")
+            if (speaker.isNotBlank()) sb.append(speaker).append(": ")
+            sb.append(win.text).append("\n\n")
+        }
+        if (n > 1) srt.writeText(sb.toString())
+    } catch (e: Exception) { /* captions are a sidecar, never fail render */ }
     VideoStore.publishToMovies(context, outFile)
     return outFile
+}
+
+/** RMS loudness normalize per dialogue line (even multi-voice levels). */
+fun normalizeLoudness(pcm: FloatArray, targetRms: Float = 0.16f): FloatArray {
+    if (pcm.isEmpty()) return pcm
+    var sum = 0.0
+    for (v in pcm) sum += v * v
+    val rms = kotlin.math.sqrt(sum / pcm.size).toFloat()
+    if (rms < 0.001f) return pcm
+    val gain = (targetRms / rms).coerceIn(0.4f, 2.5f)
+    if (kotlin.math.abs(gain - 1f) < 0.03f) return pcm
+    return FloatArray(pcm.size) { (pcm[it] * gain).coerceIn(-0.95f, 0.95f) }
 }

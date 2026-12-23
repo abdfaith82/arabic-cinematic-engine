@@ -82,7 +82,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 private enum class StudioTab(val label: String) {
-    CHARACTERS("🎭 شخصياتي"), PLACES("🏠 أماكني"), SCENE("🎬 مشهد سريع"),
+    ONE_BUTTON("🎬 قصة بضغطة واحدة"), CHARACTERS("🎭 شخصياتي"),
+    PLACES("🏠 أماكني"), SCENE("🎬 مشهد سريع"),
     PROJECTS("📺 استوديو القصص"), GUIDE("📖 الدليل")
 }
 private enum class StudioSub { NONE, IMPORT, DESIGN, PLACE_EDIT, PROJECT, SCENE_EDIT }
@@ -99,7 +100,7 @@ fun CharacterStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(StudioTab.CHARACTERS) }
+    var tab by remember { mutableStateOf(StudioTab.ONE_BUTTON) }
     var sub by remember { mutableStateOf(StudioSub.NONE) }
     var characters by remember { mutableStateOf(StudioStore.loadCharacters(context)) }
     var places by remember { mutableStateOf(StudioStore.loadPlaces(context)) }
@@ -343,6 +344,34 @@ fun CharacterStudioScreen(
                     }
                 }
                 StudioSub.NONE -> when (tab) {
+                    StudioTab.ONE_BUTTON -> StoryOneButtonTab(
+                        characters = characters, places = places,
+                        rendering = rendering,
+                        onProject = { project, renderNow ->
+                            val missing = templateCharacters().filter { tc ->
+                                characters.none { it.id == tc.id }
+                            }
+                            if (missing.isNotEmpty()) saveCharacters(characters + missing)
+                            saveProjects(listOf(project) + projects)
+                            if (renderNow) {
+                                val ep = project.episodes[0]
+                                startRender(project.name, ep.scenes,
+                                    project.openingTitle, project.endingTitle,
+                                    project.credits, project.logoText,
+                                    project.music, project.sfx)
+                                toast("انحفظت القصة في استوديو القصص وبلّش الإخراج")
+                            } else {
+                                editingProjectId = project.id
+                                sub = StudioSub.PROJECT
+                                toast("انحفظت «${project.name}» في استوديو القصص")
+                            }
+                        },
+                        onMessage = { message = it },
+                        notifyProgress = { phase, p ->
+                            renderPhase = phase; renderProgress = p
+                            notifyProgress(phase, p)
+                        },
+                        clearNotification = { clearNotification() })
                     StudioTab.CHARACTERS -> CharactersTab(
                         characters = characters,
                         onAnimate = { def ->
@@ -721,6 +750,9 @@ private fun ImportCharacterScreen(
     var panY by remember { mutableFloatStateOf(0f) }
     var previewBg by remember { mutableIntStateOf(0) } // 0 checker, 1 dark, 2 white, 3 green, 4 blue
     var cutJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var poseBusy by remember { mutableStateOf(false) }
+    var poseStatus by remember { mutableStateOf("") }
+    var jointConfidence by remember { mutableStateOf<Map<Joint, Float>>(emptyMap()) }
 
     fun cropSrc(src: Bitmap): Bitmap {
         var bmp = src
@@ -1015,7 +1047,37 @@ private fun ImportCharacterScreen(
                 Switch(halfBody, { halfBody = it })
                 Text("نصف جسم (بلا أرجل: تلويح وكلام وانحناءة فقط)", fontSize = 13.sp)
             }
-            SectionTitle("معالج المفاصل باللمس")
+            SectionTitle("مفاصل تلقائية بالذكاء الاصطناعي")
+            Text("نموذج ML Kit بيقرأ 33 نقطة بالجسم وبيعبّي المفاصل لحاله، " +
+                "مع ثقة كل نقطة. النقاط الضعيفة بتضل يدوية لتصححها باللمس تحت.",
+                fontSize = 12.sp)
+            Button(onClick = {
+                val bmp = croppedBmp ?: original ?: return@Button
+                poseBusy = true; poseStatus = "عم نقرأ مفاصل الجسم والوجه..."
+                scope.launch {
+                    try {
+                        val auto = withContext(Dispatchers.Default) {
+                            PoseFace.autoJoints(context, bmp, joints)
+                        }
+                        joints = auto.result.joints
+                        jointConfidence = auto.result.confidence
+                        if (auto.result.halfBody) halfBody = true
+                        poseStatus = auto.summary
+                    } catch (e: Exception) {
+                        poseStatus = e.message ?: "تعذّر كشف المفاصل"
+                    } finally { poseBusy = false }
+                }
+            }, modifier = Modifier.fillMaxWidth(), enabled = !poseBusy && !busy) {
+                Text(if (poseBusy) "عم نقرأ المفاصل..." else "✨ عبّي المفاصل تلقائياً")
+            }
+            if (poseStatus.isNotEmpty()) Text(poseStatus, fontSize = 12.sp)
+            if (jointConfidence.isNotEmpty()) {
+                Text(jointConfidence.entries.sortedBy { it.value }
+                    .joinToString(" • ") {
+                        "${it.key.label} ${(it.value * 100).toInt()}%"
+                    }, fontSize = 11.sp)
+            }
+            SectionTitle("معالج المفاصل باللمس (تصحيح يدوي)")
             val jointList = Joint.values().filter {
                 !halfBody || it in listOf(Joint.NECK, Joint.SHOULDER_L, Joint.ELBOW_L,
                     Joint.WRIST_L, Joint.SHOULDER_R, Joint.ELBOW_R, Joint.WRIST_R)
