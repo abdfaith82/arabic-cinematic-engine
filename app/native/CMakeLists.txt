@@ -27,5 +27,5 @@ FetchContent_Declare(llama
 FetchContent_MakeAvailable(llama)
 
 add_library(story_llm SHARED jni_llm.cpp)
-target_compile_options(mimar_llm PRIVATE -O3)
+target_compile_options(story_llm PRIVATE -O3)
 target_link_libraries(story_llm PRIVATE llama ggml android log)
