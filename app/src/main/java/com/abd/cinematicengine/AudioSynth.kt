@@ -110,6 +110,20 @@ object AudioSynth {
             }
             if (block.stampText != null) events.add(SfxEvent(block.stampAt, Sfx.STAMP))
         }
+        // v1.7: effects land on the beat when beat sync is on
+        if (plan.config.beatSync) {
+            val bpm = if (plan.config.beatBpm > 0f) plan.config.beatBpm else plan.config.manualBpm
+            val phase = if (plan.config.beatBpm > 0f) plan.config.beatPhase else plan.config.manualPhase
+            val grid = BeatGrid(bpm.toDouble(), phase.toDouble(), 60.0 / bpm, 0.0, 0.0, 1.0)
+            for (seg in plan.timeline.segments) {
+                events.add(SfxEvent(grid.snap(seg.start), Sfx.IMPACT))
+            }
+            if (plan.config.visualStyle == VisualStyleKind.PROMO_BEAT) {
+                for (beat in grid.beatsIn(plan.totalDur)) {
+                    events.add(SfxEvent(beat, Sfx.TICK))
+                }
+            }
+        }
         return events
     }
 

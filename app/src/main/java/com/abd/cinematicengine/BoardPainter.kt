@@ -107,6 +107,10 @@ class BoardPainter {
             AspectKind.SQUARE, AspectKind.WIDE -> 1080f
         }
         val scale = min(width / designW, height / designH)
+        if (plan.config.visualStyle != VisualStyleKind.BOARD) {
+            drawStyledFrame(canvas, width, height, plan, t, scale)
+            return
+        }
         drawBackground(canvas, width, height, plan, t)
         val (cy, zoom) = camera(plan, t)
         canvas.save()
@@ -305,6 +309,19 @@ class BoardPainter {
                 }
             }
             fill.alpha = 255
+        }
+        // v1.7 unified effects: rain + flash on the beat
+        if (plan.config.fxRain) drawRain(canvas, width, height, t, plan.config.sfxIntensity)
+        if (plan.config.fxFlashBeat && plan.config.beatSync) {
+            val bpm = if (plan.config.beatBpm > 0f) plan.config.beatBpm else plan.config.manualBpm
+            val phase = if (plan.config.beatBpm > 0f) plan.config.beatPhase else plan.config.manualPhase
+            val period = 60.0 / max(40f, bpm)
+            val dt = (t - phase) % period
+            if (dt in 0.0..0.16) {
+                fill.color = Color.argb(((1 - dt / 0.16) * 90).toInt(), 255, 255, 255)
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+                fill.alpha = 255
+            }
         }
         // stamp flash
         for (block in plan.blocks) {
@@ -821,4 +838,375 @@ class BoardPainter {
         fill.color = plan.accentArgb
         canvas.drawRect(designW * (1f - p), 0f, designW, 10f, fill)
     }
+
+    // ------------------------------------------------ v1.7 merged skills
+    // Editorial paper / Motion Glass / geometric draw / beat promo,
+    // rebuilt in our own code from Abd's adopted reel templates.
+    // Safe zones (vertical): content x 90..990, y 260..1520,
+    // progress near y 150, karaoke near y 1660.
+
+    private fun drawRain(canvas: Canvas, width: Int, height: Int, t: Double, intensity: Float) {
+        stroke.color = Color.argb(120, 170, 210, 255)
+        stroke.strokeWidth = max(1.5f, width / 540f)
+        stroke.strokeCap = Paint.Cap.ROUND
+        val count = (90 * intensity.coerceIn(0.2f, 2f)).toInt()
+        for (i in 0 until count) {
+            val hx = frac(sin(i * 91.7) * 24634.63)
+            val speed = 0.55 + 0.35 * frac(sin(i * 47.3) * 12345.6)
+            val x = (hx * (width + 200) - 100).toFloat()
+            val y = (((frac(sin(i * 311.7) * 12543.12) + t * speed) % 1.0) * (height + 160) - 80).toFloat()
+            val len = height * 0.035f
+            canvas.drawLine(x, y, x - len * 0.28f, y + len, stroke)
+        }
+    }
+
+    private fun beatPulse(plan: ScenePlan, t: Double): Float {
+        val bpm = if (plan.config.beatBpm > 0f) plan.config.beatBpm else plan.config.manualBpm
+        val phase = if (plan.config.beatBpm > 0f) plan.config.beatPhase else plan.config.manualPhase
+        val period = 60.0 / max(40f, bpm)
+        val dt = ((t - phase) % period + period) % period
+        return (1.0 - min(1.0, dt / 0.22)).toFloat()
+    }
+
+    private fun drawStyledFrame(canvas: Canvas, width: Int, height: Int, plan: ScenePlan, t: Double, scale: Float) {
+        val style = plan.config.visualStyle
+        val seg = plan.timeline.segments.firstOrNull { t >= it.start - 0.05 && t < it.end + 0.3 }
+        val block = if (seg != null) plan.blocks.getOrNull(seg.index + 1) else null
+        val isIntro = t < plan.timeline.introDur
+        val isEnd = t >= plan.timeline.endCardStart
+        val heading = when {
+            isIntro -> plan.kicker
+            isEnd -> plan.brandName
+            else -> block?.heading ?: "المشهد"
+        }
+        val body = when {
+            isIntro -> plan.title
+            isEnd -> plan.endCardText
+            else -> seg?.text ?: plan.title
+        }
+        val segP = if (seg != null) clamp01((t - seg.start) / max(1.0, seg.end - seg.start)) else clamp01(t / 2.2)
+        val reveal = easeOut(clamp01(((seg?.start ?: 0.0).let { t - it }) / 0.55))
+
+        canvas.save()
+        canvas.scale(scale, scale)
+        if (plan.config.fxShake > 0f) {
+            val amp = 14f * plan.config.fxShake
+            canvas.translate((sin(t * 47.0) * amp).toFloat(), (cos(t * 39.0) * amp * 0.7f).toFloat())
+        }
+        val mx = designW * 0.083f
+        val contentTop = designH * 0.135f
+        val contentBottom = designH * 0.79f
+        val card = RectF(mx, contentTop + designH * 0.10f, designW - mx, contentBottom)
+
+        when (style) {
+            VisualStyleKind.EDITORIAL_PAPER -> drawEditorial(canvas, plan, t, heading, body, card, reveal, segP, seg?.index ?: 0)
+            VisualStyleKind.MOTION_GLASS -> drawGlass(canvas, plan, t, heading, body, card, reveal, seg?.index ?: 0)
+            VisualStyleKind.GEOMETRIC -> drawGeometric(canvas, plan, t, heading, body, card, segP, seg?.index ?: 0)
+            VisualStyleKind.PROMO_BEAT -> drawPromo(canvas, plan, t, heading, body, card, reveal, seg?.index ?: 0)
+            VisualStyleKind.BOARD -> Unit
+        }
+
+        // hook title: big in the first 3 seconds, then a quiet header
+        val hookP = clamp01(t / 3.0)
+        bold.textAlign = Paint.Align.CENTER
+        val titleColor = if (style == VisualStyleKind.EDITORIAL_PAPER) Color.parseColor("#22304A") else Color.parseColor("#F2F5FA")
+        bold.color = titleColor
+        val titleSize = if (t < 3.0) 84f else 52f
+        val titleLines = fitLines(plan.title, bold, titleSize, designW - mx * 2 - 40f, 2)
+        drawLinesCenter(canvas, titleLines, designW / 2f, contentTop - 30f, bold, bold.textSize * 1.25f)
+        if (hookP < 1f) {
+            fill.color = plan.accentArgb
+            val w = (designW - mx * 2) * (1f - hookP)
+            canvas.drawRoundRect(RectF(designW / 2f - w / 2, card.top - 34f, designW / 2f + w / 2, card.top - 22f), 6f, 6f, fill)
+        }
+        canvas.restore()
+
+        drawGradeAndEffects(canvas, width, height, plan, t)
+        drawVignette(canvas, width, height, plan)
+        canvas.save()
+        canvas.scale(scale, scale)
+        if (plan.captions) drawCaptions(canvas, plan, t)
+        drawLowerThirdAndWatermark(canvas, plan, t)
+        // progress inside the safe zone, near y=150 on vertical
+        val p = clamp01(t / max(0.1, plan.totalDur))
+        val py = designH * 0.078f
+        fill.color = Color.argb(70, 255, 255, 255)
+        canvas.drawRoundRect(RectF(mx, py, designW - mx, py + 12f), 6f, 6f, fill)
+        fill.color = plan.accentArgb
+        canvas.drawRoundRect(RectF(designW - mx - (designW - mx * 2) * p, py, designW - mx, py + 12f), 6f, 6f, fill)
+        canvas.restore()
+    }
+
+    private fun drawEditorial(canvas: Canvas, plan: ScenePlan, t: Double, heading: String, body: String, card: RectF, reveal: Float, segP: Float, segIndex: Int) {
+        fill.color = Color.parseColor("#F7F1E3")
+        canvas.drawRect(0f, 0f, designW, designH, fill)
+        stroke.color = Color.argb(46, 90, 130, 200); stroke.strokeWidth = 2f
+        var gy = 60f
+        while (gy < designH) { canvas.drawLine(0f, gy, designW, gy, stroke); gy += 72f }
+        stroke.color = Color.argb(120, 255, 90, 78); stroke.strokeWidth = 3f
+        canvas.drawLine(designW - 70f, 0f, designW - 70f, designH, stroke)
+        canvas.save()
+        canvas.translate(0f, (1f - reveal) * 70f)
+        fill.color = Color.argb(38, 60, 50, 30)
+        canvas.drawRoundRect(RectF(card.left + 10f, card.top + 16f, card.right + 10f, card.bottom + 16f), 26f, 26f, fill)
+        fill.color = Color.WHITE
+        canvas.drawRoundRect(card, 26f, 26f, fill)
+        // heading with highlighter sweep
+        bold.color = Color.parseColor("#22304A")
+        val hLines = fitLines(heading, bold, 64f, card.width() - 140f, 2)
+        val hW = hLines.maxOfOrNull { bold.measureText(it) } ?: 0f
+        val sweep = easeOut(clamp01(segP / 0.5))
+        fill.color = Color.argb(140, 255, 214, 64)
+        val hx = card.centerX() + hW / 2f + 24f
+        canvas.drawRoundRect(RectF(hx - (hW + 48f) * sweep, card.top + 54f, hx, card.top + 54f + bold.textSize * 1.5f), 12f, 12f, fill)
+        drawLinesCenter(canvas, hLines, card.centerX(), card.top + 56f, bold, bold.textSize * 1.3f)
+        // wrong / right / why chip by scene role
+        val role = listOf("الغلط", "الصح", "ليش")[segIndex % 3]
+        val roleColor = listOf(Color.parseColor("#FF5A4E"), Color.parseColor("#2E9E5B"), Color.parseColor("#E8A020"))[segIndex % 3]
+        bold.textSize = 44f
+        val chipW = bold.measureText(role) + 64f
+        val chip = RectF(card.right - 44f - chipW, card.top + 200f, card.right - 44f, card.top + 272f)
+        fill.color = roleColor
+        canvas.drawRoundRect(chip, 36f, 36f, fill)
+        bold.color = Color.WHITE; bold.textAlign = Paint.Align.CENTER
+        canvas.drawText(role, chip.centerX(), chip.centerY() + 16f, bold)
+        // check / cross mark drawn by code
+        stroke.color = roleColor; stroke.strokeWidth = 14f; stroke.strokeCap = Paint.Cap.ROUND
+        val cx = card.left + 110f; val cy = card.top + 236f
+        if (segIndex % 3 == 0) {
+            canvas.drawLine(cx - 34f, cy - 34f, cx + 34f, cy + 34f, stroke)
+            canvas.drawLine(cx + 34f, cy - 34f, cx - 34f, cy + 34f, stroke)
+        } else {
+            val drawP = easeOut(clamp01(segP / 0.45))
+            canvas.drawLine(cx - 42f, cy + 4f, cx - 12f + 30f * drawP, cy + 36f * drawP, stroke)
+            if (drawP > 0.4f) canvas.drawLine(cx - 12f, cy + 36f, cx - 12f + 62f * (drawP - 0.4f) / 0.6f, cy + 36f - 78f * (drawP - 0.4f) / 0.6f, stroke)
+        }
+        text.color = Color.parseColor("#22304A")
+        val lines = fitLines(body, text, 58f, card.width() - 150f, 6)
+        drawLinesCenter(canvas, lines, card.centerX(), card.top + 320f, text, text.textSize * 1.45f)
+        // before / after bars
+        val barY = card.bottom - 210f
+        val labels = listOf("قبل" to 0.35f, "بعد" to 0.88f)
+        for ((i, pair) in labels.withIndex()) {
+            val y = barY + i * 86f
+            text.color = Color.parseColor("#5A6A8A"); text.textSize = 40f; text.textAlign = Paint.Align.RIGHT
+            canvas.drawText(pair.first, card.right - 44f, y + 44f, text)
+            val track = RectF(card.left + 60f, y, card.right - 190f, y + 52f)
+            fill.color = Color.argb(30, 34, 48, 74)
+            canvas.drawRoundRect(track, 26f, 26f, fill)
+            fill.color = if (i == 0) Color.parseColor("#B9C2D4") else plan.accentArgb
+            val w = track.width() * pair.second * easeOut(clamp01(segP / 0.8))
+            canvas.drawRoundRect(RectF(track.right - w, track.top, track.right, track.bottom), 26f, 26f, fill)
+        }
+        canvas.restore()
+        // red stamp
+        val stampText = plan.config.stampText ?: "سرّ التعلّم السريع"
+        val stampBlock = plan.blocks.firstOrNull { it.stampText != null }
+        if (stampBlock == null || t >= stampBlock.stampAt - 0.01) {
+            val fake = Block(BlockKind.CARD, segIndex, 0.0, heading, body, "", null, stampText, max(0.0, t - 0.3))
+            drawStamp(canvas, fake, RectF(card.left, card.top, card.right, card.bottom + 120f), t)
+        }
+    }
+
+    private fun drawGlass(canvas: Canvas, plan: ScenePlan, t: Double, heading: String, body: String, card: RectF, reveal: Float, segIndex: Int) {
+        fill.color = Color.parseColor("#0B1220")
+        canvas.drawRect(0f, 0f, designW, designH, fill)
+        for (i in 0..2) {
+            val gx = designW * (0.2f + 0.3f * i)
+            val gy = designH * (0.18f + 0.16f * i) + (sin(t * 0.6 + i) * 26).toFloat()
+            val r = designW * 0.42f
+            val shader = RadialGradient(gx, gy, r,
+                intArrayOf(alpha(plan.accentArgb, 0.30f), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            fill.shader = shader
+            canvas.drawCircle(gx, gy, r, fill)
+            fill.shader = null
+        }
+        stroke.color = Color.argb(26, 255, 255, 255); stroke.strokeWidth = 2f
+        var gx2 = 0f
+        while (gx2 <= designW) { canvas.drawLine(gx2, 0f, gx2, designH, stroke); gx2 += 90f }
+        val dir = if (segIndex % 2 == 0) 1f else -1f
+        val wobble = sin(reveal * PI).toFloat() * 10f * (1f - reveal)
+        canvas.save()
+        canvas.translate(dir * (1f - reveal) * 320f, wobble)
+        fill.color = Color.argb(40, 255, 255, 255)
+        canvas.drawRoundRect(card, 44f, 44f, fill)
+        stroke.color = alpha(plan.accentArgb, 0.9f); stroke.strokeWidth = 3f
+        canvas.drawRoundRect(card, 44f, 44f, stroke)
+        // diagonal shine passing over the glass
+        canvas.save()
+        val clip = Path().apply { addRoundRect(card, 44f, 44f, Path.Direction.CW) }
+        canvas.clipPath(clip)
+        val shineX = card.left - card.width() * 0.4f + (card.width() * 1.8f) * ((t * 0.22) % 1.0).toFloat()
+        val shine = Path().apply {
+            moveTo(shineX, card.bottom); lineTo(shineX + 190f, card.bottom)
+            lineTo(shineX + 190f + card.height() * 0.45f, card.top); lineTo(shineX + card.height() * 0.45f, card.top)
+            close()
+        }
+        fill.color = Color.argb(34, 255, 255, 255)
+        canvas.drawPath(shine, fill)
+        canvas.restore()
+        // number bubble
+        fill.color = plan.accentArgb
+        canvas.drawCircle(card.right - 96f, card.top + 96f, 56f, fill)
+        bold.color = Color.parseColor("#141414"); bold.textSize = 58f; bold.textAlign = Paint.Align.CENTER
+        canvas.drawText("${segIndex + 1}", card.right - 96f, card.top + 118f, bold)
+        bold.color = plan.accentArgb
+        val hLines = fitLines(heading, bold, 62f, card.width() - 280f, 2)
+        drawLinesCenter(canvas, hLines, card.centerX() - 40f, card.top + 66f, bold, bold.textSize * 1.3f)
+        bold.color = Color.parseColor("#F2F5FA")
+        val lines = fitLines(body, bold, 62f, card.width() - 150f, 7)
+        val lh = bold.textSize * 1.45f
+        drawLinesCenter(canvas, lines, card.centerX(), card.centerY() - (lines.size * lh) / 2f + 90f, bold, lh)
+        canvas.restore()
+    }
+
+    private fun shapeSegments(name: String): List<List<Pair<Float, Float>>> = when (name) {
+        "bridge" -> listOf(
+            listOf(0.05f to 0.62f, 0.95f to 0.62f),
+            listOf(0.18f to 0.62f, 0.18f to 0.22f, 0.82f to 0.22f, 0.82f to 0.62f),
+            listOf(0.18f to 0.22f, 0.34f to 0.62f), listOf(0.5f to 0.22f, 0.5f to 0.62f),
+            listOf(0.82f to 0.22f, 0.66f to 0.62f), listOf(0.05f to 0.78f, 0.95f to 0.78f)
+        )
+        "stairs" -> listOf(
+            listOf(0.08f to 0.85f, 0.28f to 0.85f, 0.28f to 0.68f, 0.48f to 0.68f, 0.48f to 0.51f,
+                0.68f to 0.51f, 0.68f to 0.34f, 0.88f to 0.34f),
+            listOf(0.08f to 0.95f, 0.92f to 0.95f)
+        )
+        "car" -> listOf(
+            listOf(0.08f to 0.66f, 0.14f to 0.5f, 0.3f to 0.46f, 0.42f to 0.3f, 0.66f to 0.3f,
+                0.78f to 0.46f, 0.9f to 0.52f, 0.92f to 0.66f),
+            listOf(0.08f to 0.66f, 0.92f to 0.66f)
+        )
+        "plane" -> listOf(
+            listOf(0.08f to 0.55f, 0.55f to 0.45f, 0.9f to 0.38f, 0.94f to 0.46f, 0.6f to 0.58f, 0.2f to 0.66f, 0.08f to 0.55f),
+            listOf(0.45f to 0.52f, 0.35f to 0.78f, 0.52f to 0.76f, 0.6f to 0.56f),
+            listOf(0.14f to 0.58f, 0.08f to 0.34f, 0.2f to 0.4f)
+        )
+        else -> listOf( // iron gate, Abd's craft
+            listOf(0.14f to 0.9f, 0.14f to 0.18f, 0.5f to 0.1f, 0.86f to 0.18f, 0.86f to 0.9f),
+            listOf(0.14f to 0.9f, 0.86f to 0.9f), listOf(0.5f to 0.1f, 0.5f to 0.9f),
+            listOf(0.32f to 0.15f, 0.32f to 0.9f), listOf(0.68f to 0.15f, 0.68f to 0.9f),
+            listOf(0.14f to 0.42f, 0.86f to 0.42f), listOf(0.14f to 0.68f, 0.86f to 0.68f)
+        )
+    }
+
+    private fun drawGeometric(canvas: Canvas, plan: ScenePlan, t: Double, heading: String, body: String, card: RectF, segP: Float, segIndex: Int) {
+        fill.color = Color.parseColor("#0D3B66")
+        canvas.drawRect(0f, 0f, designW, designH, fill)
+        stroke.color = Color.argb(34, 255, 255, 255); stroke.strokeWidth = 2f
+        var gx = 0f
+        while (gx <= designW) { canvas.drawLine(gx, 0f, gx, designH, stroke); gx += 72f }
+        var gy = 0f
+        while (gy <= designH) { canvas.drawLine(0f, gy, designW, gy, stroke); gy += 72f }
+        // dark panel with clipped corners
+        val cut = 64f
+        val panel = Path().apply {
+            moveTo(card.left + cut, card.top); lineTo(card.right, card.top)
+            lineTo(card.right, card.bottom - cut); lineTo(card.right - cut, card.bottom)
+            lineTo(card.left, card.bottom); lineTo(card.left, card.top + cut); close()
+        }
+        fill.color = Color.argb(215, 8, 28, 52)
+        canvas.drawPath(panel, fill)
+        stroke.color = Color.argb(200, 255, 255, 255); stroke.strokeWidth = 3f
+        canvas.drawPath(panel, stroke)
+        bold.color = plan.accentArgb
+        val hLines = fitLines(heading, bold, 58f, card.width() - 140f, 2)
+        drawLinesCenter(canvas, hLines, card.centerX(), card.top + 52f, bold, bold.textSize * 1.3f)
+        val hay = plan.title + " " + body
+        val (shape, label) = when {
+            listOf("جسر").any { hay.contains(it) } -> "bridge" to "جسر معلّق"
+            listOf("درج", "سلّم", "سلم").any { hay.contains(it) } -> "stairs" to "درج"
+            listOf("سيارة").any { hay.contains(it) } -> "car" to "سيارة"
+            listOf("طيارة", "طائرة").any { hay.contains(it) } -> "plane" to "طيارة"
+            else -> "gate" to "بوابة حديد"
+        }
+        val box = RectF(card.left + 90f, card.top + 240f, card.right - 90f, card.top + 240f + card.height() * 0.42f)
+        val segs = shapeSegments(shape)
+        val totalLen = segs.sumOf { line ->
+            line.zipWithNext().sumOf { (a, b) ->
+                val dx = (b.first - a.first) * box.width(); val dy = (b.second - a.second) * box.height()
+                kotlin.math.hypot(dx.toDouble(), dy.toDouble())
+            }
+        }
+        var budget = totalLen * easeOut(clamp01(segP / 0.75))
+        stroke.color = Color.WHITE; stroke.strokeWidth = 7f; stroke.strokeCap = Paint.Cap.ROUND
+        for (line in segs) {
+            for ((a, b) in line.zipWithNext()) {
+                if (budget <= 0) break
+                val ax = box.left + a.first * box.width(); val ay = box.top + a.second * box.height()
+                val bx = box.left + b.first * box.width(); val by = box.top + b.second * box.height()
+                val len = kotlin.math.hypot((bx - ax).toDouble(), (by - ay).toDouble())
+                val f = min(1.0, budget / max(1.0, len)).toFloat()
+                canvas.drawLine(ax, ay, ax + (bx - ax) * f, ay + (by - ay) * f, stroke)
+                budget -= len
+            }
+        }
+        if (shape == "car") {
+            stroke.color = Color.WHITE; stroke.strokeWidth = 6f
+            canvas.drawCircle(box.left + box.width() * 0.28f, box.top + box.height() * 0.7f, 42f, stroke)
+            canvas.drawCircle(box.left + box.width() * 0.74f, box.top + box.height() * 0.7f, 42f, stroke)
+        }
+        // measurement line + Arabic name under the element
+        val my = box.bottom + 54f
+        stroke.color = plan.accentArgb; stroke.strokeWidth = 4f
+        canvas.drawLine(box.left, my, box.right, my, stroke)
+        canvas.drawLine(box.left, my - 18f, box.left, my + 18f, stroke)
+        canvas.drawLine(box.right, my - 18f, box.right, my + 18f, stroke)
+        bold.color = Color.WHITE; bold.textSize = 50f; bold.textAlign = Paint.Align.CENTER
+        canvas.drawText(label, card.centerX(), my + 84f, bold)
+        text.color = Color.parseColor("#D7E6F5")
+        val lines = fitLines(body, text, 50f, card.width() - 150f, 4)
+        drawLinesCenter(canvas, lines, card.centerX(), my + 130f, text, text.textSize * 1.4f)
+    }
+
+    private fun drawPromo(canvas: Canvas, plan: ScenePlan, t: Double, heading: String, body: String, card: RectF, reveal: Float, segIndex: Int) {
+        fill.color = Color.parseColor("#14100C")
+        canvas.drawRect(0f, 0f, designW, designH, fill)
+        val pulse = beatPulse(plan, t)
+        val glowR = designW * (0.5f + 0.08f * pulse)
+        val shader = RadialGradient(designW / 2f, designH * 0.42f, glowR,
+            intArrayOf(alpha(plan.accentArgb, 0.34f), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        fill.shader = shader
+        canvas.drawCircle(designW / 2f, designH * 0.42f, glowR, fill)
+        fill.shader = null
+        canvas.save()
+        val pop = (0.94f + 0.06f * reveal) * (1f + 0.022f * pulse)
+        canvas.scale(pop, pop, card.centerX(), card.centerY())
+        fill.color = Color.parseColor("#221A12")
+        canvas.drawRoundRect(card, 48f, 48f, fill)
+        stroke.color = alpha(plan.accentArgb, 0.55f + 0.45f * pulse); stroke.strokeWidth = 4f + 4f * pulse
+        canvas.drawRoundRect(card, 48f, 48f, stroke)
+        bold.textSize = 42f
+        val chipLabel = "برومو على الإيقاع"
+        val chipW = bold.measureText(chipLabel) + 64f
+        val chip = RectF(card.centerX() - chipW / 2, card.top + 48f, card.centerX() + chipW / 2, card.top + 122f)
+        fill.color = plan.accentArgb
+        canvas.drawRoundRect(chip, 37f, 37f, fill)
+        bold.color = Color.parseColor("#141414"); bold.textAlign = Paint.Align.CENTER
+        canvas.drawText(chipLabel, chip.centerX(), chip.centerY() + 15f, bold)
+        bold.color = plan.accentArgb
+        val hLines = fitLines(heading, bold, 66f, card.width() - 140f, 2)
+        drawLinesCenter(canvas, hLines, card.centerX(), card.top + 170f, bold, bold.textSize * 1.3f)
+        bold.color = Color.parseColor("#F2F5FA")
+        val lines = fitLines(body, bold, 66f, card.width() - 150f, 7)
+        val lh = bold.textSize * 1.45f
+        drawLinesCenter(canvas, lines, card.centerX(), card.centerY() - (lines.size * lh) / 2f + 110f, bold, lh)
+        // beat dots: four dots, the current beat lit
+        val bpm = if (plan.config.beatBpm > 0f) plan.config.beatBpm else plan.config.manualBpm
+        val phase = if (plan.config.beatBpm > 0f) plan.config.beatPhase else plan.config.manualPhase
+        val beatIdx = kotlin.math.floor((t - phase) / (60.0 / max(40f, bpm))).toInt()
+        for (i in 0..3) {
+            val x = card.centerX() + (i - 1.5f) * 92f
+            val y = card.bottom - 96f
+            val active = ((beatIdx % 4) + 4) % 4 == i
+            fill.color = if (active) plan.accentArgb else Color.argb(80, 255, 255, 255)
+            canvas.drawCircle(x, y, if (active) 26f + 8f * pulse else 18f, fill)
+        }
+        text.color = Color.parseColor("#A8B2CD"); text.textSize = 38f; text.textAlign = Paint.Align.CENTER
+        canvas.drawText("${bpm.toInt()} نبضة بالدقيقة، القصّات على الضربات", card.centerX(), card.bottom - 170f, text)
+        canvas.restore()
+    }
+
 }

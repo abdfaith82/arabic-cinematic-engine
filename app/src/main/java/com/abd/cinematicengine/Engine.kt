@@ -109,7 +109,17 @@ data class CommandConfig(
     val cleanupVoice: Boolean = true,
     val batchAllAspects: Boolean = false,
     val fps: Int = 30,
-    val bitrateMbps: Int = 8
+    val bitrateMbps: Int = 8,
+    // v1.7 merged video skills (all our own code)
+    val visualStyle: VisualStyleKind = VisualStyleKind.BOARD,
+    val fxRain: Boolean = false,
+    val fxShake: Float = 0f,
+    val fxFlashBeat: Boolean = false,
+    val beatSync: Boolean = false,
+    val manualBpm: Float = 120f,
+    val manualPhase: Float = 0.25f,
+    val beatBpm: Float = 0f,
+    val beatPhase: Float = 0f
 ) {
     fun outputSize(): Pair<Int, Int> = when (aspect) {
         AspectKind.VERTICAL -> if (quality1080) 1080 to 1920 else 720 to 1280
@@ -381,6 +391,32 @@ object CommandParser {
             cfg = cfg.copy(cleanupVoice = false)
         if (listOf("كل المقاسات", "ثلاث مقاسات", "ثلاثة مقاسات", "تصدير دفعات", "دفعة مقاسات").any { cmd.contains(it) })
             cfg = cfg.copy(batchAllAspects = true)
+
+        // ---- v1.7: merged video skills, chosen by Arabic words
+        cfg = cfg.copy(visualStyle = when {
+            listOf("تحريري ورقي", "أسلوب ورقي", "اسلوب ورقي", "دفتر").any { cmd.contains(it) } ->
+                VisualStyleKind.EDITORIAL_PAPER
+            listOf("زجاج متحر", "زجاجي", "موشن غلاس").any { cmd.contains(it) } ->
+                VisualStyleKind.MOTION_GLASS
+            listOf("رسم هندسي", "هندسي", "بلوبرنت").any { cmd.contains(it) } ->
+                VisualStyleKind.GEOMETRIC
+            listOf("برومو على الإيقاع", "برومو تطبيق", "برومو").any { cmd.contains(it) } ->
+                VisualStyleKind.PROMO_BEAT
+            listOf("لوح وثائقي", "الأسلوب الوثائقي").any { cmd.contains(it) } ->
+                VisualStyleKind.BOARD
+            else -> cfg.visualStyle
+        })
+        if (listOf("على الإيقاع", "شبكة إيقاع", "قص على الضربات", "مزامنة إيقاع").any { cmd.contains(it) } ||
+            cfg.visualStyle == VisualStyleKind.PROMO_BEAT
+        ) cfg = cfg.copy(beatSync = true)
+        if (cmd.contains("مطر")) cfg = cfg.copy(fxRain = true)
+        if (cmd.contains("اهتزاز")) cfg = cfg.copy(fxShake = 0.7f)
+        if (cmd.contains("وميض على الضربة")) cfg = cfg.copy(fxFlashBeat = true, beatSync = true)
+        val bpmMatch = Regex("(\d{2,3})\s*(?:BPM|نبضة)").find(norm)
+        if (bpmMatch != null) {
+            val b = bpmMatch.groupValues[1].toFloatOrNull()
+            if (b != null && b in 50f..200f) cfg = cfg.copy(manualBpm = b, beatSync = true)
+        }
 
         return cfg
     }
@@ -727,4 +763,9 @@ fun CommandConfig.summaryArabic(): String = buildString {
     if (batchAllAspects) append("، كل المقاسات")
     if (!captions) append("، بلا ترجمة")
     if (!voiceEnabled) append("، بلا تعليق")
+    append("، أسلوب ").append(visualStyle.label)
+    if (beatSync) append("، قصّ على الإيقاع ").append(manualBpm.toInt()).append(" نبضة")
+    if (fxRain) append("، مطر")
+    if (fxShake > 0f) append("، اهتزاز")
+    if (fxFlashBeat) append("، وميض على الضربة")
 }

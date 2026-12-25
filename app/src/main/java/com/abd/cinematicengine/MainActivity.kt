@@ -214,6 +214,19 @@ private fun AppRoot(
     var captionPosition by remember { mutableStateOf(CaptionPosition.BOTTOM) }
     var captionBackground by remember { mutableStateOf(true) }
     var pattern by remember { mutableStateOf(BackgroundPattern.DOTS) }
+    // v1.7 merged video skills
+    var visualStyle by remember { mutableStateOf(VisualStyleKind.BOARD) }
+    var fxRain by remember { mutableStateOf(false) }
+    var fxShake by remember { mutableFloatStateOf(0f) }
+    var fxFlashBeat by remember { mutableStateOf(false) }
+    var beatSync by remember { mutableStateOf(false) }
+    var manualBpm by remember { mutableFloatStateOf(120f) }
+    var manualPhase by remember { mutableFloatStateOf(0.25f) }
+    var detectedBpm by remember { mutableFloatStateOf(0f) }
+    var detectedPhase by remember { mutableFloatStateOf(0f) }
+    var beatInfo by remember { mutableStateOf("") }
+    var directorIdea by remember { mutableStateOf(prefs.getString("directorIdea", "") ?: "") }
+    var directorSummary by remember { mutableStateOf("") }
     var brandName by remember { mutableStateOf(prefs.getString("brandName", "Arab AI Lab") ?: "Arab AI Lab") }
     var endCardText by remember { mutableStateOf(prefs.getString("endCardText", "صُنع بمحرك الوثائقي العربي") ?: "صُنع بمحرك الوثائقي العربي") }
     var lowerThird by remember { mutableStateOf(prefs.getString("lowerThird", "") ?: "") }
@@ -264,6 +277,9 @@ private fun AppRoot(
         vignette = vignette, lightLeak = lightLeak, captionSize = captionSize,
         captionPosition = captionPosition, captionBackground = captionBackground,
         pattern = pattern, font = fontKind, cleanupVoice = cleanupEnabled,
+        visualStyle = visualStyle, fxRain = fxRain, fxShake = fxShake, fxFlashBeat = fxFlashBeat,
+        beatSync = beatSync, manualBpm = manualBpm, manualPhase = manualPhase,
+        beatBpm = detectedBpm, beatPhase = detectedPhase,
         batchAllAspects = batchAspects.size > 1,
         fps = preset?.fps ?: 30, bitrateMbps = preset?.bitrateMbps ?: if (quality1080) 10 else 7
     )
@@ -272,6 +288,8 @@ private fun AppRoot(
         "transition=${transition.name}", "camera=${cameraStyle.name}", "mood=${musicMood.name}",
         "character=${character.name}", "quality1080=$quality1080", "captions=$captionsOn",
         "font=${fontKind.name}", "cleanup=$cleanupEnabled",
+        "style=${visualStyle.name}", "beatSync=$beatSync", "bpm=$manualBpm", "phase=$manualPhase",
+        "rain=$fxRain", "shake=$fxShake", "flashBeat=$fxFlashBeat",
         "scenes=" + SceneEditor.encode(scenes).replace("\n", "~")
     ).joinToString(";")
     fun applySettings(raw: String) {
@@ -289,6 +307,13 @@ private fun AppRoot(
         map["quality1080"]?.let { quality1080 = it == "true" }
         map["captions"]?.let { captionsOn = it == "true" }
         enumOf(FontKind.values(), map["font"])?.let { fontKind = it }
+        enumOf(VisualStyleKind.values(), map["style"])?.let { visualStyle = it }
+        map["beatSync"]?.let { beatSync = it == "true" }
+        map["bpm"]?.toFloatOrNull()?.let { manualBpm = it }
+        map["phase"]?.toFloatOrNull()?.let { manualPhase = it }
+        map["rain"]?.let { fxRain = it == "true" }
+        map["shake"]?.toFloatOrNull()?.let { fxShake = it }
+        map["flashBeat"]?.let { fxFlashBeat = it == "true" }
         map["cleanup"]?.let { cleanupEnabled = it == "true" }
         map["scenes"]?.let { raw ->
             val decoded = SceneEditor.decode(raw.replace("~", "\n"))
@@ -310,6 +335,8 @@ private fun AppRoot(
         captionSize = c.captionSize; captionPosition = c.captionPosition
         captionBackground = c.captionBackground; pattern = c.pattern
         fontKind = c.font; cleanupEnabled = c.cleanupVoice
+        visualStyle = c.visualStyle; fxRain = c.fxRain; fxShake = c.fxShake
+        fxFlashBeat = c.fxFlashBeat; beatSync = c.beatSync; manualBpm = c.manualBpm
         if (c.batchAllAspects) batchAspects = AspectKind.values().toSet()
         if (!c.voiceEnabled) narration = NarrationSource.NONE
         else if (narration == NarrationSource.NONE) narration = NarrationSource.TTS
@@ -399,6 +426,28 @@ private fun AppRoot(
     }
 
     fun refreshVideos() { videos = VideoStore.listVideos(context) }
+
+    fun applyDirector() {
+        val idea = directorIdea.trim()
+        if (idea.length < 4) {
+            errorText = "اكتب فكرة المخرج أولاً، جملة وحدة بتكفي: إعلان لديوان، 16 ثانية، زجاج متحرّك."
+            return
+        }
+        errorText = null
+        val seconds = Regex("(\\d+)\\s*ثانية").find(
+            CommandParser.normalizeDigits(idea)
+        )?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(8, 60) ?: 18
+        val pack = DirectorEngine.build(idea, seconds, visualStyle.takeIf { it != VisualStyleKind.BOARD })
+        title = pack.title()
+        script = pack.script()
+        command = pack.commandArabic()
+        visualStyle = pack.style
+        if (pack.style == VisualStyleKind.PROMO_BEAT) beatSync = true
+        setScenes(pack.scenes.map { SceneItem(it.narration) })
+        directorSummary = pack.summaryArabic()
+        prefs.edit().putString("directorIdea", idea).apply()
+        Toast.makeText(context, "جهزت حزمة المخرج وصارت مشروع فيلم، عاينها أو أخرجها", Toast.LENGTH_LONG).show()
+    }
 
     fun buildPreview() {
         val segments = scenes.map { it.text.trim() }.filter { it.isNotEmpty() }
@@ -498,6 +547,14 @@ private fun AppRoot(
             errorText = "اكتب نص التعليق أولاً، جملة أو أكثر، وبعدها اضغط إخراج الفيديو."
             return
         }
+        val overlapProblems = OverlapGuard.check(
+            title.ifBlank { "فيديو" }, segments, visualStyle, captionsOn
+        )
+        if (overlapProblems.isNotEmpty()) {
+            errorText = "فحص التداخل وقّف الإخراج حتى ما يطلع نص متصادم:\n" +
+                overlapProblems.joinToString("\n")
+            return
+        }
         when (narration) {
             NarrationSource.TTS -> if (voiceChecked && !arabicAvailable) {
                 errorText = "ما في صوت عربي جاهز على هاتفك. اختر «بلا تعليق» أو استورد/سجّل صوتك، أو ثبّت صوتاً عربياً من إعدادات الصوت."
@@ -517,7 +574,7 @@ private fun AppRoot(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
 
-        val config = currentConfig()
+        var config = currentConfig()
         val finalTitle = title.ifBlank { config.title ?: "فيديو وثائقي" }
         cancelFlag.set(false); rendering = true; progress = 0f; setKeepScreenOn(true)
         scope.launch {
@@ -575,8 +632,41 @@ private fun AppRoot(
                     }
                 }
                 if (cancelFlag.get()) throw RenderCancelledException()
+                // v1.7 measured beat grid before export
+                var finalDurations = durations
+                if (beatSync) {
+                    phase = "عم نقيس شبكة الإيقاع..."; notifyProgress(phase, 0.23f)
+                    var grid: BeatGrid? = null
+                    if (musicUri != null) {
+                        val mp = withContext(Dispatchers.IO) { AudioImport.decodeUri(context, musicUri!!) }
+                        grid = withContext(Dispatchers.Default) { BeatDetector.detect(mp) }
+                    }
+                    if (grid != null) {
+                        detectedBpm = grid.bpm.toFloat(); detectedPhase = grid.phase.toFloat()
+                        beatInfo = "انقاست الشبكة من موسيقاك: " + grid.summaryArabic()
+                    } else {
+                        detectedBpm = 0f; detectedPhase = 0f
+                        grid = BeatGrid(manualBpm.toDouble(), manualPhase.toDouble(),
+                            60.0 / manualBpm, 0.0, 0.0, 0.0)
+                        beatInfo = "شبكة يدوية: ${manualBpm.toInt()} نبضة، طور " +
+                            String.format("%.2f", manualPhase) + " ثانية. الكاشف مختبر على موسيقى مصنّعة، " +
+                            "والموسيقى المعقدة ممكن تحتاج ضبط المنزلقين."
+                    }
+                    config = config.copy(beatBpm = detectedBpm, beatPhase = detectedPhase)
+                    if (narration == NarrationSource.NONE) {
+                        finalDurations = BeatSyncPlanner.snapDurations(
+                            durations, grid, TimelineBuilder.INTRO_DUR
+                        )
+                        val cuts = ArrayList<Double>()
+                        var acc = TimelineBuilder.INTRO_DUR
+                        for (d in finalDurations.dropLast(1)) { acc += d + TimelineBuilder.GAP; cuts.add(acc) }
+                        val errs = BeatSyncPlanner.cutErrorsMs(cuts, grid)
+                        if (errs.isNotEmpty()) beatInfo += " أخطاء القصّات: " +
+                            errs.joinToString("، ") { String.format("%.1f", it) } + " ميلي ثانية."
+                    }
+                }
                 val timeline = TimelineBuilder.build(
-                    segments, durations, scenes.map { it.pauseAfterSec }
+                    segments, finalDurations, scenes.map { it.pauseAfterSec }
                 )
                 val plan = ScenePlanner.plan(
                     config, finalTitle, timeline, brandName, endCardText,
@@ -771,6 +861,16 @@ private fun AppRoot(
                         batchAspects = if (a in batchAspects) batchAspects - a else batchAspects + a
                     },
                     onAiScript = { generated -> script = generated },
+                    visualStyle = visualStyle, onVisualStyle = { visualStyle = it },
+                    fxRain = fxRain, onFxRain = { fxRain = it },
+                    fxShake = fxShake, onFxShake = { fxShake = it },
+                    fxFlashBeat = fxFlashBeat, onFxFlashBeat = { fxFlashBeat = it },
+                    beatSync = beatSync, onBeatSync = { beatSync = it },
+                    manualBpm = manualBpm, onManualBpm = { manualBpm = it },
+                    manualPhase = manualPhase, onManualPhase = { manualPhase = it },
+                    beatInfo = beatInfo,
+                    directorIdea = directorIdea, onDirectorIdea = { directorIdea = it },
+                    directorSummary = directorSummary, onDirector = { applyDirector() },
                     rendering = rendering, progress = progress, phase = phase, errorText = errorText,
                     onPreview = { buildPreview() },
                     onRender = { startRender(false) },
@@ -919,6 +1019,16 @@ private fun CreateScreen(
     cleanupStats: String, onCleanupPreview: () -> Unit,
     batchAspects: Set<AspectKind>, onToggleBatchAspect: (AspectKind) -> Unit,
     onAiScript: (String) -> Unit,
+    visualStyle: VisualStyleKind, onVisualStyle: (VisualStyleKind) -> Unit,
+    fxRain: Boolean, onFxRain: (Boolean) -> Unit,
+    fxShake: Float, onFxShake: (Float) -> Unit,
+    fxFlashBeat: Boolean, onFxFlashBeat: (Boolean) -> Unit,
+    beatSync: Boolean, onBeatSync: (Boolean) -> Unit,
+    manualBpm: Float, onManualBpm: (Float) -> Unit,
+    manualPhase: Float, onManualPhase: (Float) -> Unit,
+    beatInfo: String,
+    directorIdea: String, onDirectorIdea: (String) -> Unit,
+    directorSummary: String, onDirector: () -> Unit,
     rendering: Boolean, progress: Float, phase: String, errorText: String?,
     onPreview: () -> Unit, onRender: () -> Unit, onBatchRender: () -> Unit, onCancel: () -> Unit
 ) {
@@ -929,7 +1039,7 @@ private fun CreateScreen(
     ) {
         Text("محرك الوثائقي العربي", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text(
-            "الإصدار 1.2: محرّر مشاهد، تنقية صوت وقصّ صمت، قوالب وخطوط أكثر، وتصدير كل المقاسات دفعة وحدة. اكتب أمرك ونصك وهو يخرج الفيديو على هاتفك.",
+            "الإصدار 1.7: مهارات الفيديو والمؤثرات مدموجة — تحريري ورقي، زجاج متحرّك، رسم هندسي، برومو على الإيقاع بشبكة مقاسة، وقالب مخرج من فكرة وحدة. اكتب أمرك ونصك وهو يخرج الفيديو على هاتفك.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -960,6 +1070,55 @@ private fun CreateScreen(
             )
             OutlinedButton(onClick = onPreview, modifier = Modifier.fillMaxWidth()) {
                 Text("معاينة لقطات قبل الإخراج")
+            }
+        }
+
+        SectionCard("🎬 مهارات الفيديو والمؤثرات") {
+            Text("أسلوب الفيديو", fontWeight = FontWeight.Bold)
+            ChipRow(VisualStyleKind.values().map { it to it.label }, visualStyle, onVisualStyle)
+            Text(visualStyle.desc, color = Color(0xFFA8B2CD), fontSize = 13.sp)
+            Text("🎩 قالب المخرج: فكرة وحدة ← حزمة كاملة ومشروع فيلم", fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = directorIdea, onValueChange = onDirectorIdea,
+                label = { Text("فكرتك بجملة وحدة") },
+                placeholder = { Text("مثال: إعلان لديوان، 16 ثانية، زجاج متحرّك") },
+                modifier = Modifier.fillMaxWidth(), minLines = 2
+            )
+            Button(onClick = onDirector, modifier = Modifier.fillMaxWidth()) {
+                Text("ابنِ حزمة المخرج وحوّلها لفيلم")
+            }
+            if (directorSummary.isNotEmpty()) Text(directorSummary, fontSize = 13.sp)
+            Text("🥁 شبكة الإيقاع والقصّ على الضربات", fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("قصّات ومؤثرات على الضربات", modifier = Modifier.weight(1f))
+                Switch(checked = beatSync, onCheckedChange = onBeatSync)
+            }
+            Text(
+                "إذا استوردت موسيقى، منقيس شبكتها قبل الإخراج ومنعرض الأرقام. الكاشف مختبر على موسيقى مصنّعة، والموسيقى المعقدة ممكن تحتاج ضبطاً يدوياً بالمنزلقين.",
+                color = Color(0xFFA8B2CD), fontSize = 13.sp
+            )
+            Text("الإيقاع اليدوي: ${manualBpm.toInt()} نبضة بالدقيقة")
+            Slider(value = manualBpm, onValueChange = onManualBpm, valueRange = 60f..180f)
+            Text("طور أول ضربة: ${String.format("%.2f", manualPhase)} ثانية")
+            Slider(value = manualPhase, onValueChange = onManualPhase, valueRange = 0f..1f)
+            if (beatInfo.isNotEmpty()) Text(beatInfo, fontSize = 13.sp, color = Color(0xFFFFD54F))
+            Text("✨ مؤثرات موحّدة، معاينة فورية بزر المعاينة فوق", fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("مطر", modifier = Modifier.weight(1f))
+                Switch(checked = fxRain, onCheckedChange = onFxRain)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("وميض على الضربة", modifier = Modifier.weight(1f))
+                Switch(checked = fxFlashBeat, onCheckedChange = onFxFlashBeat)
+            }
+            Text("اهتزاز الشاشة: ${(fxShake * 100).toInt()}%")
+            Slider(value = fxShake, onValueChange = onFxShake, valueRange = 0f..1f)
+            Text(
+                FxCatalog.items.joinToString("، ") { it.name },
+                color = Color(0xFFA8B2CD), fontSize = 12.sp
+            )
+            OutlinedButton(onClick = onPreview, modifier = Modifier.fillMaxWidth()) {
+                Text("معاينة الأسلوب والمؤثرات هلّق")
             }
         }
 
