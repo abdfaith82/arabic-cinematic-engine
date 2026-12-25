@@ -412,7 +412,7 @@ object CommandParser {
         if (cmd.contains("مطر")) cfg = cfg.copy(fxRain = true)
         if (cmd.contains("اهتزاز")) cfg = cfg.copy(fxShake = 0.7f)
         if (cmd.contains("وميض على الضربة")) cfg = cfg.copy(fxFlashBeat = true, beatSync = true)
-        val bpmMatch = Regex("(\d{2,3})\s*(?:BPM|نبضة)").find(norm)
+        val bpmMatch = Regex("(\\d{2,3})\\s*(?:BPM|نبضة)").find(norm)
         if (bpmMatch != null) {
             val b = bpmMatch.groupValues[1].toFloatOrNull()
             if (b != null && b in 50f..200f) cfg = cfg.copy(manualBpm = b, beatSync = true)
