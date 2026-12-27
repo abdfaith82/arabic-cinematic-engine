@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
     companion object { private const val CHANNEL_ID = "render"; private const val NOTIF_ID = 42 }
 }
 
-private enum class Screen { CREATE, CHARACTERS, SCENES, VIDEOS, PROJECTS, HELP }
+private enum class Screen { CREATE, WING, CHARACTERS, SCENES, VIDEOS, PROJECTS, HELP }
 private enum class NarrationSource(val label: String) {
     TTS("صوت الهاتف"), IMPORT("ملف صوتي"), RECORD("تسجيل صوتي"), NONE("بلا تعليق")
 }
@@ -772,6 +772,8 @@ private fun AppRoot(
             NavigationBar {
                 NavigationBarItem(selected = screen == Screen.CREATE, onClick = { screen = Screen.CREATE },
                     icon = { Text("＋", fontSize = 20.sp) }, label = { Text("إنشاء") })
+                NavigationBarItem(selected = screen == Screen.WING, onClick = { screen = Screen.WING },
+                    icon = { Text("🏗️", fontSize = 18.sp) }, label = { Text("البناء") })
                 NavigationBarItem(selected = screen == Screen.CHARACTERS, onClick = { screen = Screen.CHARACTERS },
                     icon = { Text("🎭", fontSize = 18.sp) }, label = { Text("الشخصيات") })
                 NavigationBarItem(selected = screen == Screen.SCENES, onClick = { screen = Screen.SCENES },
@@ -875,7 +877,15 @@ private fun AppRoot(
                     onPreview = { buildPreview() },
                     onRender = { startRender(false) },
                     onBatchRender = { startRender(true) },
-                    onCancel = { cancelFlag.set(true) }
+                    onCancel = { cancelFlag.set(true) },
+                    onOpenWing = { screen = Screen.WING }
+                )
+                Screen.WING -> CodeBuildWingScreen(
+                    onExit = { screen = Screen.CREATE },
+                    onRendered = { file -> refreshVideos(); playerFile = file },
+                    setKeepScreenOn = setKeepScreenOn,
+                    notifyProgress = notifyProgress,
+                    clearNotification = clearNotification
                 )
                 Screen.CHARACTERS -> CharacterStudioScreen(
                     voiceEngine = voiceEngine,
@@ -1030,18 +1040,31 @@ private fun CreateScreen(
     directorIdea: String, onDirectorIdea: (String) -> Unit,
     directorSummary: String, onDirector: () -> Unit,
     rendering: Boolean, progress: Float, phase: String, errorText: String?,
-    onPreview: () -> Unit, onRender: () -> Unit, onBatchRender: () -> Unit, onCancel: () -> Unit
+    onPreview: () -> Unit, onRender: () -> Unit, onBatchRender: () -> Unit, onCancel: () -> Unit,
+    onOpenWing: () -> Unit
 ) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("محرك الوثائقي العربي", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("محرك الوثائقي العربي", fontSize = 28.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f))
+            Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
+                .padding(horizontal = 12.dp, vertical = 5.dp)) {
+                Text("الإصدار 1.8", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
         Text(
-            "الإصدار 1.7: مهارات الفيديو والمؤثرات مدموجة — تحريري ورقي، زجاج متحرّك، رسم هندسي، برومو على الإيقاع بشبكة مقاسة، وقالب مخرج من فكرة وحدة. اكتب أمرك ونصك وهو يخرج الفيديو على هاتفك.",
+            "الإصدار 1.8: جناح البناء بالكود جديد — شخصية ثابتة وأماكن وسماء وطقس ومؤثرات مرسومة بالكود، " +
+                "مع مثال «الجناح بلا ذيل» جاهز. ومهارات الفيديو والمؤثرات من 1.7 بعدها موجودة: تحريري ورقي، " +
+                "زجاج متحرّك، رسم هندسي، برومو على الإيقاع، وقالب مخرج.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
         )
+        Button(onClick = onOpenWing, modifier = Modifier.fillMaxWidth()) {
+            Text("🏗️ جناح البناء بالكود — ابنِ فيلماً مرسوماً بالكود", fontSize = 17.sp)
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (tpl in Templates.all) FilterChip(selected = false, onClick = { onTemplate(tpl) }, label = { Text(tpl.name) })
         }
