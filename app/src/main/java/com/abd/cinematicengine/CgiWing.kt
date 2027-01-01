@@ -85,8 +85,8 @@ data class CgiPlan(
                 "إذا بدك غيره اختار أي مشهد من قائمة المشاهد تحت. " + common
         }
         if (scene == CgiScene.FORGE) {
-            return "شو فهمت من وصفك: مشهد ${scene.emoji} ${scene.ar} — "
-                + "حدّاد بيضرب الحديد $strikes " +
+            return "شو فهمت من وصفك: مشهد ${scene.emoji} ${scene.ar} — " +
+                "حدّاد بيضرب الحديد $strikes " +
                 (if (strikes == 1) "ضربة" else "ضربات") +
                 "، الشرر ${sparks.ar}، " + common +
                 (if (inspect) " وبآخر المشهد بيرفع الحديد وبيفحصه." else "") +
