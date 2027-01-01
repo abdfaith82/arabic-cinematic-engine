@@ -55,12 +55,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.9.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v2.0.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v1.9.apk
+          path: Arabic-Cinematic-Engine-v2.0.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -68,10 +68,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.9 Arabic-Cinematic-Engine-v1.9.apk \
-            --title "محرك الوثائقي العربي v1.9" \
-            --notes "الإصدار 1.9: «🎥 جناح CGI — الحدّاد» — مشهد حدّاد ثلاثي الأبعاد فوري أصلي على الهاتف من وصف عربي واحد (ضربات/كاميرا/وقت/شرر/فحص/مدة)، معاينة حية، صوت طرق ومنفاخ ونار مولّد بالكود متزامن، وتصدير 720×1280 بالخلفية مع حارس أسود وصامت. CGI خفيف منمّق مش فوتوغرافي وأخف من رندر Blender النهائي. إشعارات بناء وفحص Gitleaks بالـworkflow." \
-            || gh release upload v1.9 Arabic-Cinematic-Engine-v1.9.apk --clobber
+          gh release create v2.0 Arabic-Cinematic-Engine-v2.0.apk \
+            --title "محرك الوثائقي العربي v2.0" \
+            --notes "الإصدار 2.0: «🎥 جناح CGI — مشاهد بالوصف» — ثمانية مشاهد CGI أصلية فورية على الهاتف من وصف عربي واحد: حدّاد وورشة، بحر وسفينة وموج، جبل ووادٍ ونهر، مدينة وشارع وسيارة أو ماشي، غابة وحيوان، صحراء وقافلة، سماء وحمامة أو طائرة، قلعة وبوابة تاريخية. شخصيات ثابتة بحركة حقيقية، كاميرا واسعة/قريبة/تقترب، نهار/غروب/ليل، طقس، صوت مصنّع متزامن لكل مشهد، مثال جاهز لكل مشهد، ووصف لا يطابق يُقال بصراحة مع أقرب مشهد وقائمة المشاهد. معاينة حية وتصدير 720×1280 بالخلفية مع حارس أسود وصامت. CGI خفيف من مكتبة أصلية بالوصف، مش توليد حر كامل ومش فوتوغرافي وأخف من رندر Blender النهائي. إشعارات بناء وفحص Gitleaks بالـworkflow." \
+            || gh release upload v2.0 Arabic-Cinematic-Engine-v2.0.apk --clobber
 
       - name: إشعار بناء «إشعارات عبد»
         if: always()

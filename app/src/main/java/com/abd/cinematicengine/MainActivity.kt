@@ -778,7 +778,7 @@ private fun AppRoot(
                     fontSize = 17.sp, modifier = Modifier.weight(1f))
                 Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                     .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                    Text("الإصدار 1.9", color = Color(0xFF141414),
+                    Text("الإصدار 2.0", color = Color(0xFF141414),
                         fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
@@ -1078,21 +1078,24 @@ private fun CreateScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 1.9", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("الإصدار 2.0", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(
-            "الإصدار 1.9: «🎥 جناح CGI — الحدّاد» جديد — مشهد حدّاد ثلاثي الأبعاد فوري على تلفونك " +
-                "من وصف واحد، مع معاينة حية وتصدير بالخلفية. وجناح البناء بالكود ومهارات الفيديو " +
-                "والمؤثرات بعدها موجودة متل ما هي.",
+            "الإصدار 2.0: «🎥 جناح CGI — مشاهد بالوصف» توسّع — ثمانية مشاهد " +
+                "ثلاثية الأبعاد فورية على تلفونك من وصف واحد: حدّاد، بحر وسفينة، " +
+                "جبل ووادٍ ونهر، مدينة وسيارة، غابة وحيوان، صحراء وقافلة، " +
+                "سماء وحمامة، قلعة وبوابة، مع معاينة حية وتصدير بالخلفية. " +
+                "وجناح البناء بالكود ومهارات الفيديو والمؤثرات بعدها موجودة متل ما هي.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
         )
         Button(onClick = onOpenCgi, modifier = Modifier.fillMaxWidth()) {
-            Text("🎥 جناح CGI — الحدّاد", fontSize = 18.sp)
+            Text("🎥 جناح CGI — مشاهد بالوصف", fontSize = 18.sp)
         }
         Text(
-            "مشهد حدّاد 3D فوري: ورشة وفرن وسندان، ضربة جسم كامل وشرر " +
-                "يتطاير وحديد يتسطح ويبرد، من سطر وصف واحد. " + CgiWing.HONEST_AR,
+            "مشاهد 3D فورية من سطر وصف واحد: حدّاد وبحر وجبل ومدينة وغابة " +
+                "وصحراء وسماء وقلعة، بشخصيات ثابتة وحركة حقيقية وكاميرا ووقت " +
+                "وطقس وصوت مصنّع متزامن. " + CgiWing.HONEST_AR,
             color = Color(0xFFA8B2CD), fontSize = 14.sp
         )
         Button(onClick = onOpenWing, modifier = Modifier.fillMaxWidth()) {

@@ -45,6 +45,12 @@ object CgiPainter {
     }
 
     fun draw(canvas: Canvas, w: Float, h: Float, plan: CgiPlan, timeSec: Float) {
+        // v2.0 scene library: the forge below is untouched; every
+        // other scene draws through the same rasterizer family.
+        if (plan.scene != CgiScene.FORGE) {
+            CgiScenesPainter.draw(canvas, w, h, plan, timeSec)
+            return
+        }
         val pose = CgiWing.poseAt(plan, timeSec)
         val t = timeSec
         val progress = (t / max(0.1f, plan.durationSec)).coerceIn(0f, 1f)

@@ -58,29 +58,56 @@ data class CgiPlan(
     val timeOfDay: CgiTimeOfDay = CgiTimeOfDay.SUNSET,
     val sparks: CgiSparks = CgiSparks.STRONG,
     val inspect: Boolean = true,
-    val durationSec: Float = 5f
+    val durationSec: Float = 5f,
+    val scene: CgiScene = CgiScene.FORGE,
+    val weather: CgiWeather = CgiWeather.CLEAR,
+    val variant: String = "",
+    val matched: Boolean = true
 ) {
-    fun summaryAr(): String =
-        "🔨 $strikes ضربات • كاميرا ${camera.ar} • ${timeOfDay.ar} • " +
-            "شرر ${sparks.ar} • " +
-            (if (inspect) "فحص أخير للحديد" else "بلا فحص أخير") +
-            " • حوالي ${durationSec.toInt()} ثوانٍ"
+    fun summaryAr(): String {
+        val base = "${scene.emoji} ${scene.ar} • كاميرا ${camera.ar} • " +
+            "${timeOfDay.ar} • طقس ${weather.ar} • " +
+            "حوالي ${durationSec.toInt()} ثوانٍ"
+        return if (scene == CgiScene.FORGE)
+            base + " • 🔨 $strikes ضربات • شرر ${sparks.ar} • " +
+                (if (inspect) "فحص أخير للحديد" else "بلا فحص أخير")
+        else base
+    }
 
-    fun understoodAr(): String =
-        "شو فهمت من وصفك: حدّاد بيضرب الحديد $strikes " +
-            (if (strikes == 1) "ضربة" else "ضربات") +
-            "، الشرر ${sparks.ar}، الكاميرا ${camera.ar}، الوقت ${timeOfDay.ar}" +
-            (if (inspect) "، وبآخر المشهد بيرفع الحديد وبيفحصه." else ".")
+    fun understoodAr(): String {
+        val common = "الكاميرا ${camera.ar}، الوقت ${timeOfDay.ar}، " +
+            "الطقس ${weather.ar}، حوالي ${durationSec.toInt()} ثوانٍ."
+        if (!matched) {
+            return "شو فهمت من وصفك: ما لقيت بمكتبة المشاهد مشهد " +
+                "يطابق وصفك تماماً، فاخترت أقرب مشهد متاح: " +
+                "${scene.emoji} ${scene.ar} — ${CgiScenes.elementsAr(this)}. " +
+                "هيدا مش توليد حر، المشاهد من مكتبة أصلية ثابتة. " +
+                "إذا بدك غيره اختار أي مشهد من قائمة المشاهد تحت. " + common
+        }
+        if (scene == CgiScene.FORGE) {
+            return "شو فهمت من وصفك: حدّاد بيضرب الحديد $strikes " +
+                (if (strikes == 1) "ضربة" else "ضربات") +
+                "، الشرر ${sparks.ar}، " + common +
+                (if (inspect) " وبآخر المشهد بيرفع الحديد وبيفحصه." else "") +
+                (if (weather != CgiWeather.CLEAR)
+                    " الطقس ${weather.ar} برّا الورشة، والمشهد جوّا." else "")
+        }
+        return "شو فهمت من وصفك: مشهد ${scene.emoji} ${scene.ar} — " +
+            "${CgiScenes.elementsAr(this)}. " + common
+    }
 }
 
 object CgiWing {
-    const val WING_AR = "🎥 جناح CGI — الحدّاد"
+    const val WING_AR = "🎥 جناح CGI — مشاهد بالوصف"
     const val EXAMPLE_AR = "حدّاد يضرب الحديد خمس ضربات والشرر يتطاير ثم يفحصه"
     const val HONEST_AR =
         "هيدا CGI فوري خفيف على تلفونك، أخف من رندر Blender النهائي " +
-            "اللي أخد ساعات على جهاز نهى، ومش فوتوغرافي. محرك ثلاثي " +
-            "الأبعاد أصلي بالكود (راستر 3D برمجي على Canvas) بلا أصول " +
-            "خارجية وبلا حساب، والمحلّل محلي بقواعد صريحة مش LLM."
+            "اللي أخد ساعات على جهاز نهى، ومش فوتوغرافي. المشاهد من " +
+            "مكتبة أصلية ثابتة بالوصف (حدّاد، بحر، جبل ووادٍ، مدينة، " +
+            "غابة، صحراء، سماء، قلعة) مش توليد حر كامل: وصفك بيختار " +
+            "المشهد وعناصره وكاميرته ووقته وطقسه. محرك ثلاثي الأبعاد " +
+            "أصلي بالكود (راستر 3D برمجي على Canvas) بلا أصول خارجية " +
+            "وبلا حساب، والمحلّل محلي بقواعد صريحة مش LLM."
     const val INTRO_SEC = 0.35f
 
     private val numberWords = listOf(
@@ -135,9 +162,13 @@ object CgiWing {
         }
         val inspect = !(d.contains("بلا فحص") || d.contains("بدون فحص") ||
             d.contains("ما يفحص"))
+        val detection = CgiScenes.detect(raw)
+        val weather = CgiScenes.weatherFor(raw)
         val digitDur = Regex("(\\d{1,2})\\s*(?:ثوان|ثانية|ثواني)").find(d)
         val duration = digitDur?.groupValues?.get(1)?.toFloatOrNull()
-            ?: max(5f, 1.35f + strikes * 0.75f + if (inspect) 0.9f else 0.3f)
+            ?: if (detection.scene == CgiScene.FORGE)
+                max(5f, 1.35f + strikes * 0.75f + if (inspect) 0.9f else 0.3f)
+            else 6f
         return CgiPlan(
             title = title.trim(),
             description = raw,
@@ -146,7 +177,11 @@ object CgiWing {
             timeOfDay = timeOfDay,
             sparks = sparks,
             inspect = inspect,
-            durationSec = duration.coerceIn(3f, 15f)
+            durationSec = duration.coerceIn(3f, 15f),
+            scene = detection.scene,
+            weather = weather,
+            variant = detection.variant,
+            matched = detection.matched
         )
     }
 
@@ -388,7 +423,11 @@ object CgiWing {
 
     // ---------- code-made sound, synced to contacts ----------
 
-    fun synthPcm(plan: CgiPlan, sampleRate: Int = 44100): ShortArray {
+    fun synthPcm(plan: CgiPlan, sampleRate: Int = 44100): ShortArray =
+        if (plan.scene == CgiScene.FORGE) synthForgePcm(plan, sampleRate)
+        else CgiScenes.synthPcm(plan, sampleRate)
+
+    private fun synthForgePcm(plan: CgiPlan, sampleRate: Int): ShortArray {
         val n = max(1, (plan.durationSec * sampleRate).toInt())
         val mix = FloatArray(n)
         val rnd = Random(4242L)
@@ -455,7 +494,9 @@ object CgiWing {
             enc(plan.title), enc(plan.description),
             plan.strikes.toString(), plan.camera.name, plan.timeOfDay.name,
             plan.sparks.name, if (plan.inspect) "1" else "0",
-            plan.durationSec.toString()
+            plan.durationSec.toString(),
+            plan.scene.name, plan.weather.name, enc(plan.variant),
+            if (plan.matched) "1" else "0"
         ).joinToString("|")
     }
 
@@ -466,6 +507,8 @@ object CgiWing {
             if (p.size < 8) return null
             fun dec(s: String): String =
                 String(Base64.getUrlDecoder().decode(s), Charsets.UTF_8)
+            // v1.9 drafts have 8 fields (forge only); v2.0 appends
+            // scene/weather/variant/matched. Old drafts keep working.
             CgiPlan(
                 title = dec(p[0]),
                 description = dec(p[1]),
@@ -474,7 +517,17 @@ object CgiWing {
                 timeOfDay = CgiTimeOfDay.valueOf(p[4]),
                 sparks = CgiSparks.valueOf(p[5]),
                 inspect = p[6] == "1",
-                durationSec = p[7].toFloat().coerceIn(3f, 15f)
+                durationSec = p[7].toFloat().coerceIn(3f, 15f),
+                scene = if (p.size > 8)
+                    runCatching { CgiScene.valueOf(p[8]) }
+                        .getOrDefault(CgiScene.FORGE)
+                else CgiScene.FORGE,
+                weather = if (p.size > 9)
+                    runCatching { CgiWeather.valueOf(p[9]) }
+                        .getOrDefault(CgiWeather.CLEAR)
+                else CgiWeather.CLEAR,
+                variant = if (p.size > 10) dec(p[10]) else "",
+                matched = if (p.size > 11) p[11] == "1" else true
             )
         } catch (_: Exception) {
             null

@@ -67,11 +67,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * «🎥 جناح CGI — الحدّاد» (v1.9): description-first real-time 3D
- * blacksmith scene. Original software 3D rasterizer on Canvas
- * ([CgiPainter]) so preview and the 720x1280 background export draw
- * the identical frame. Honest limit stated in the wing: light
- * on-phone CGI, not photoreal, not the Blender render.
+ * «🎥 جناح CGI — مشاهد بالوصف» (v2.0): description-first real-time
+ * 3D scene library (forge, sea, mountain valley, city, forest,
+ * desert, sky, castle). Original software 3D rasterizer on Canvas
+ * ([CgiPainter] / [CgiScenesPainter]) so preview and the 720x1280
+ * background export draw the identical frame. Honest limit stated
+ * in the wing: light on-phone CGI from a fixed original library,
+ * not photoreal, not free generation, not the Blender render. A
+ * description that matches nothing says so and offers every scene.
  */
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,7 +151,7 @@ fun CgiWingScreen(
         cancelFlag.set(false); exporting = true; progress = 0f; setKeepScreenOn(true)
         scope.launch {
             try {
-                status = "عم نصنّع صوت الطرق والمنفاخ والنار بالكود ونفحصه..."
+                status = "عم نصنّع صوت المشهد بالكود ونفحصه..."
                 notifyProgress(status, 0.02f)
                 val pcmShort = withContext(Dispatchers.Default) {
                     CgiWing.synthPcm(snapshot, 44100)
@@ -178,7 +181,9 @@ fun CgiWingScreen(
                 }
                 if (cancelFlag.get()) throw RenderCancelledException()
                 val outFile = VideoStore.newVideoFile(
-                    context, snapshot.title.ifBlank { "جناح CGI الحدّاد" })
+                    context, snapshot.title.ifBlank {
+                        "جناح CGI ${snapshot.scene.ar}"
+                    })
                 status = "عم نرسم ونصدّر 720×1280 بالخلفية، فيك تطلع من التطبيق وتقفل الهاتف..."
                 notifyProgress(status, 0.05f)
                 withContext(Dispatchers.Default) {
@@ -221,16 +226,19 @@ fun CgiWingScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 1.9", color = Color(0xFF141414),
+                Text("الإصدار 2.0", color = Color(0xFF141414),
                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(CgiWing.HONEST_AR, color = Color(0xFFA8B2CD), fontSize = 14.sp)
         Text(
-            "ورشة حجر وخشب، فرن نار وجمر، سندان وطاولة أدوات ونافذة وفانوس، " +
-                "وحدّاد ثابت بلحية ومريول وربطة. ضربة سلسلة جسم كامل بقبضة " +
-                "محكمة وتلامس فعلي وارتداد، ملقط بيدوّر الحديد، شرر باليستي " +
-                "يرتد، إضاءة نار نابضة وظلال، وصوت مولّد بالكود متزامن.",
+            "ثمانية مشاهد أصلية ثابتة بشخصيات ثابتة وحركة حقيقية: " +
+                "🔨 حدّاد وورشة، ⛵ بحر وسفينة وموج، 🏔️ جبل ووادٍ ونهر، " +
+                "🏙️ مدينة وشارع وسيارة أو ماشي، 🌲 غابة وحيوان، " +
+                "🐪 صحراء وقافلة، 🕊️ سماء وحمامة أو طائرة، " +
+                "🏰 قلعة وبوابة تاريخية. اكتب وصفك وبيختار المحلّل " +
+                "المشهد وعناصره والكاميرا والوقت والطقس، مع صوت مصنّع " +
+                "متزامن لكل مشهد.",
             color = Color(0xFFA8B2CD), fontSize = 14.sp
         )
         if (status.isNotEmpty()) Text(status, color = Color(0xFFFFD54F), fontSize = 14.sp)
@@ -245,24 +253,35 @@ fun CgiWingScreen(
             OutlinedTextField(
                 value = description, onValueChange = { description = it },
                 label = { Text("وصف المشهد") },
-                placeholder = { Text(CgiWing.EXAMPLE_AR) },
+                placeholder = { Text("مثال: سفينة تبحر في البحر والموج يتحرك عند الغروب") },
                 modifier = Modifier.fillMaxWidth(), minLines = 2
             )
-            Button(onClick = {
-                setPlan(CgiWing.parse(CgiWing.EXAMPLE_AR, title))
-                previewT = 0f
-                status = "انفتح المثال الجاهز، شغّل المعاينة أو صدّره من أول كبسة."
-            }, modifier = Modifier.fillMaxWidth()) {
-                Text("▶ مثال جاهز بضغطة")
+            Text("أمثلة جاهزة بضغطة لكل مشهد", fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (scene in CgiScene.values()) {
+                    FilterChip(selected = plan?.scene == scene, onClick = {
+                        setPlan(CgiWing.parse(scene.exampleAr, title))
+                        previewT = 0f
+                        errorText = null
+                        status = "انفتح مثال ${scene.emoji} ${scene.ar}، " +
+                            "شغّل المعاينة أو صدّره من أول كبسة."
+                    }, label = { Text("${scene.emoji} ${scene.ar}") })
+                }
             }
             Button(onClick = {
                 if (description.trim().length < 8) {
                     errorText = "اكتب وصف المشهد أولاً، سطر واحد واضح بيكفي."
                 } else {
                     errorText = null
-                    setPlan(CgiWing.parse(description, title))
+                    val parsed = CgiWing.parse(description, title)
+                    setPlan(parsed)
                     previewT = 0f
-                    status = "جهز مشهد الحدّاد 🎥"
+                    status = if (parsed.matched)
+                        "جهز مشهد ${parsed.scene.emoji} ${parsed.scene.ar} 🎥"
+                    else
+                        "وصفك ما طابق مشهداً تماماً — شوف «شو فهمت من " +
+                            "وصفك» واختار المشهد اللي بدك ياه من القائمة."
                 }
             }, modifier = Modifier.fillMaxWidth()) {
                 Text("🎥 حلّل الوصف وابنِ المشهد")
@@ -279,11 +298,35 @@ fun CgiWingScreen(
                 )
             }
         } else {
-            CgiSection("🔨 شو فهمت من وصفك") {
-                Text(current.understoodAr(), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            CgiSection("🧭 شو فهمت من وصفك") {
+                Text(current.understoodAr(), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    color = if (current.matched) Color.Unspecified
+                    else Color(0xFFFFD54F))
                 Text(current.summaryAr(), color = Color(0xFFA8B2CD), fontSize = 14.sp)
-                Text("المحلّل محلي بقواعد عربية صريحة، مش LLM وبلا مفتاح.",
+                Text("المحلّل محلي بقواعد عربية صريحة، مش LLM وبلا مفتاح. " +
+                    "المشاهد المتاحة: " +
+                    CgiScene.values().joinToString("، ") { "${it.emoji} ${it.ar}" } + ".",
                     color = Color(0xFFA8B2CD), fontSize = 13.sp)
+                if (!current.matched) {
+                    Text("اختار مشهداً بنفسك إذا الأقرب ما ناسبك:",
+                        fontWeight = FontWeight.Bold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (scene in CgiScene.values()) {
+                            FilterChip(selected = current.scene == scene, onClick = {
+                                setPlan(current.copy(
+                                    scene = scene,
+                                    variant = CgiScenes.variantFor(
+                                        scene, CgiScenes.normalize(scene.exampleAr)),
+                                    matched = true,
+                                    title = title.trim(),
+                                    description = description.trim()))
+                                previewT = 0f
+                                status = "اخترت مشهد ${scene.emoji} ${scene.ar} بنفسك 🎥"
+                            }, label = { Text("${scene.emoji} ${scene.ar}") })
+                        }
+                    }
+                }
             }
             CgiSection("👀 معاينة حية متحركة") {
                 if (previewBitmap != null) {
@@ -307,6 +350,37 @@ fun CgiWingScreen(
                 }
             }
             CgiSection("🎛️ عدّل المشهد") {
+                Text("المشهد", fontWeight = FontWeight.Bold)
+                Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (scene in CgiScene.values()) {
+                        FilterChip(selected = current.scene == scene, onClick = {
+                            setPlan(current.copy(
+                                scene = scene,
+                                variant = CgiScenes.variantFor(
+                                    scene, CgiScenes.normalize(scene.exampleAr)),
+                                matched = true,
+                                title = title.trim(),
+                                description = description.trim()))
+                            previewT = 0f
+                        }, label = { Text("${scene.emoji} ${scene.ar}") })
+                    }
+                }
+                if (current.scene != CgiScene.FORGE) {
+                    Text("الطقس", fontWeight = FontWeight.Bold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (weather in CgiWeather.values()) {
+                            FilterChip(selected = current.weather == weather,
+                                onClick = {
+                                    setPlan(current.copy(weather = weather,
+                                        title = title.trim(),
+                                        description = description.trim()))
+                                }, label = { Text(weather.ar) })
+                        }
+                    }
+                }
+                if (current.scene == CgiScene.FORGE) {
                 Text("عدد الضربات", fontWeight = FontWeight.Bold)
                 Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,6 +391,7 @@ fun CgiWingScreen(
                             previewT = 0f
                         }, label = { Text("$n") })
                     }
+                }
                 }
                 Text("الكاميرا", fontWeight = FontWeight.Bold)
                 Row(Modifier.horizontalScroll(rememberScrollState()),
@@ -338,6 +413,7 @@ fun CgiWingScreen(
                         }, label = { Text(tod.ar) })
                     }
                 }
+                if (current.scene == CgiScene.FORGE) {
                 Text("الشرر", fontWeight = FontWeight.Bold)
                 Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -347,6 +423,7 @@ fun CgiWingScreen(
                                 description = description.trim()))
                         }, label = { Text(sp.ar) })
                     }
+                }
                 }
                 Text("المدة", fontWeight = FontWeight.Bold)
                 Row(Modifier.horizontalScroll(rememberScrollState()),
@@ -359,6 +436,7 @@ fun CgiWingScreen(
                         }, label = { Text("${d.toInt()} ثوانٍ") })
                     }
                 }
+                if (current.scene == CgiScene.FORGE) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("فحص أخير: يرفع الحديد ويفحصه",
                         modifier = Modifier.weight(1f))
@@ -366,6 +444,7 @@ fun CgiWingScreen(
                         setPlan(current.copy(inspect = checked, title = title.trim(),
                             description = description.trim()))
                     })
+                }
                 }
                 OutlinedButton(onClick = {
                     setPlan(current.copy(title = title.trim(),
@@ -376,8 +455,8 @@ fun CgiWingScreen(
             }
             CgiSection("⬇️ تصدير الفيلم") {
                 Text(
-                    "تصدير عمودي 720×1280 بـ24 إطاراً بالثانية مع صوت طرق " +
-                        "ومنفاخ ونار مولّد بالكود ومتزامن مع الضربات. بيشتغل " +
+                    "تصدير عمودي 720×1280 بـ24 إطاراً بالثانية مع " +
+                        CgiScenes.soundAr(current) + ". بيشتغل " +
                         "بالخلفية: فيك تطلع من التطبيق أو تقفل الهاتف، وبيوصلك " +
                         "إشعار تقدم، والفيلم بيظهر بفيديوهاتي وبمجلد الأفلام. " +
                         "إذا هاتفك بيقيّد التطبيقات بقوة لتوفير البطارية، اسمح " +
