@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
     companion object { private const val CHANNEL_ID = "render"; private const val NOTIF_ID = 42 }
 }
 
-private enum class Screen { CREATE, WING, CHARACTERS, SCENES, VIDEOS, PROJECTS, HELP }
+private enum class Screen { CREATE, WING, CGI, CHARACTERS, SCENES, VIDEOS, PROJECTS, HELP }
 private enum class NarrationSource(val label: String) {
     TTS("صوت الهاتف"), IMPORT("ملف صوتي"), RECORD("تسجيل صوتي"), NONE("بلا تعليق")
 }
@@ -768,12 +768,29 @@ private fun AppRoot(
     }
 
     Scaffold(
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("محرك الوثائقي العربي", fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)) {
+                    Text("الإصدار 1.9", color = Color(0xFF141414),
+                        fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+        },
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(selected = screen == Screen.CREATE, onClick = { screen = Screen.CREATE },
                     icon = { Text("＋", fontSize = 20.sp) }, label = { Text("إنشاء") })
                 NavigationBarItem(selected = screen == Screen.WING, onClick = { screen = Screen.WING },
                     icon = { Text("🏗️", fontSize = 18.sp) }, label = { Text("البناء") })
+                NavigationBarItem(selected = screen == Screen.CGI, onClick = { screen = Screen.CGI },
+                    icon = { Text("🎥", fontSize = 18.sp) }, label = { Text("CGI") })
                 NavigationBarItem(selected = screen == Screen.CHARACTERS, onClick = { screen = Screen.CHARACTERS },
                     icon = { Text("🎭", fontSize = 18.sp) }, label = { Text("الشخصيات") })
                 NavigationBarItem(selected = screen == Screen.SCENES, onClick = { screen = Screen.SCENES },
@@ -878,7 +895,15 @@ private fun AppRoot(
                     onRender = { startRender(false) },
                     onBatchRender = { startRender(true) },
                     onCancel = { cancelFlag.set(true) },
-                    onOpenWing = { screen = Screen.WING }
+                    onOpenWing = { screen = Screen.WING },
+                    onOpenCgi = { screen = Screen.CGI }
+                )
+                Screen.CGI -> CgiWingScreen(
+                    onExit = { screen = Screen.CREATE },
+                    onRendered = { file -> refreshVideos(); playerFile = file },
+                    setKeepScreenOn = setKeepScreenOn,
+                    notifyProgress = notifyProgress,
+                    clearNotification = clearNotification
                 )
                 Screen.WING -> CodeBuildWingScreen(
                     onExit = { screen = Screen.CREATE },
@@ -1041,7 +1066,7 @@ private fun CreateScreen(
     directorSummary: String, onDirector: () -> Unit,
     rendering: Boolean, progress: Float, phase: String, errorText: String?,
     onPreview: () -> Unit, onRender: () -> Unit, onBatchRender: () -> Unit, onCancel: () -> Unit,
-    onOpenWing: () -> Unit
+    onOpenWing: () -> Unit, onOpenCgi: () -> Unit
 ) {
     val context = LocalContext.current
     Column(
@@ -1053,14 +1078,22 @@ private fun CreateScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 1.8", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("الإصدار 1.9", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(
-            "الإصدار 1.8: جناح البناء بالكود جديد — شخصية ثابتة وأماكن وسماء وطقس ومؤثرات مرسومة بالكود، " +
-                "مع مثال «الجناح بلا ذيل» جاهز. ومهارات الفيديو والمؤثرات من 1.7 بعدها موجودة: تحريري ورقي، " +
-                "زجاج متحرّك، رسم هندسي، برومو على الإيقاع، وقالب مخرج.",
+            "الإصدار 1.9: «🎥 جناح CGI — الحدّاد» جديد — مشهد حدّاد ثلاثي الأبعاد فوري على تلفونك " +
+                "من وصف واحد، مع معاينة حية وتصدير بالخلفية. وجناح البناء بالكود ومهارات الفيديو " +
+                "والمؤثرات بعدها موجودة متل ما هي.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
+        )
+        Button(onClick = onOpenCgi, modifier = Modifier.fillMaxWidth()) {
+            Text("🎥 جناح CGI — الحدّاد", fontSize = 18.sp)
+        }
+        Text(
+            "مشهد حدّاد 3D فوري: ورشة وفرن وسندان، ضربة جسم كامل وشرر " +
+                "يتطاير وحديد يتسطح ويبرد، من سطر وصف واحد. " + CgiWing.HONEST_AR,
+            color = Color(0xFFA8B2CD), fontSize = 14.sp
         )
         Button(onClick = onOpenWing, modifier = Modifier.fillMaxWidth()) {
             Text("🏗️ جناح البناء بالكود — ابنِ فيلماً مرسوماً بالكود", fontSize = 17.sp)

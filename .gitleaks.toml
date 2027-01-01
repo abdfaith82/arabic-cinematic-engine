@@ -1,0 +1,14 @@
+# فحص الأسرار — كل قواعد Gitleaks الافتراضية شغالة.
+# الاستثناء الوحيد ضيّق على كلمة سر توقيع debug العلنية "android"
+# بمفتاح التوقيع الثابت المحلي؛ الأسرار الحقيقية بأسرار GitHub بس.
+title = "arabic-cinematic-engine gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Android debug signing password only"
+regexes = [
+  '''storePassword = "android"''',
+  '''keyPassword = "android"''',
+]

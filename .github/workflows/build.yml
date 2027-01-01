@@ -19,6 +19,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: فحص الأسرار Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -48,12 +55,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.8.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v1.9.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v1.8.apk
+          path: Arabic-Cinematic-Engine-v1.9.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -61,7 +68,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.8 Arabic-Cinematic-Engine-v1.8.apk \
-            --title "محرك الوثائقي العربي v1.8" \
-            --notes "الإصدار 1.8: جناح البناء بالكود — شخصية ثابتة الهوية، أماكن وسماء وطقس وكاميرا ومؤثرات مرسومة بالكود، مشاهد متعددة ومعاينة حية وتصدير عمودي بالخلفية مع فحص أسود وصامت وتداخل، ومثال الجناح بلا ذيل بثمانية مشاهد. صوت مصنع بالكود بلا تعليق، رسم 2D/2.5D مش CGI واقعي." \
-            || gh release upload v1.8 Arabic-Cinematic-Engine-v1.8.apk --clobber
+          gh release create v1.9 Arabic-Cinematic-Engine-v1.9.apk \
+            --title "محرك الوثائقي العربي v1.9" \
+            --notes "الإصدار 1.9: «🎥 جناح CGI — الحدّاد» — مشهد حدّاد ثلاثي الأبعاد فوري أصلي على الهاتف من وصف عربي واحد (ضربات/كاميرا/وقت/شرر/فحص/مدة)، معاينة حية، صوت طرق ومنفاخ ونار مولّد بالكود متزامن، وتصدير 720×1280 بالخلفية مع حارس أسود وصامت. CGI خفيف منمّق مش فوتوغرافي وأخف من رندر Blender النهائي. إشعارات بناء وفحص Gitleaks بالـworkflow." \
+            || gh release upload v1.9 Arabic-Cinematic-Engine-v1.9.apk --clobber
+
+      - name: إشعار بناء «إشعارات عبد»
+        if: always()
+        env:
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          FCM_DEVICE_TOKEN: ${{ secrets.FCM_DEVICE_TOKEN }}
+          FCM_TOPIC: ${{ secrets.FCM_TOPIC }}
+        run: |
+          if [ -z "$FCM_SERVICE_ACCOUNT_JSON" ] || { [ -z "$FCM_TOPIC" ] && [ -z "$FCM_DEVICE_TOKEN" ]; }; then
+            echo "FCM secrets not set in this repo — skipping build notification (build unchanged)"
+            exit 0
+          fi
+          if [ -z "$FCM_TOPIC" ]; then export FCM_MODE=token; else export FCM_MODE=topic; fi
+          pip install --quiet google-auth requests
+          python3 tools/fcm_send.py "محرك الوثائقي العربي — بناء ${{ job.status }}" "GitHub Actions #${{ github.run_number }} — ${{ github.repository }}" "إشعارات عبد" || echo "FCM notify failed (build result unchanged)"
