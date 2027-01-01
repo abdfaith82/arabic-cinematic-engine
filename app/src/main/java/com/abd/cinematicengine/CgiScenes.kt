@@ -166,7 +166,7 @@ object CgiScenes {
                 if (d.contains("قافله") || d.contains("جمال")) "caravan"
                 else "camel"
             CgiScene.SKY ->
-                if (d.contains("طائره") || d.contains("طياره")) "plane"
+                if (d.contains("طايره") || d.contains("طياره")) "plane"
                 else "dove"
             CgiScene.CASTLE ->
                 if (d.contains("فارس")) "knight" else "guard"
