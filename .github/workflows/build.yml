@@ -55,12 +55,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v2.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v2.1.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v2.0.apk
+          path: Arabic-Cinematic-Engine-v2.1.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -68,10 +68,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v2.0 Arabic-Cinematic-Engine-v2.0.apk \
-            --title "محرك الوثائقي العربي v2.0" \
-            --notes "الإصدار 2.0: «🎥 جناح CGI — مشاهد بالوصف» — ثمانية مشاهد CGI أصلية فورية على الهاتف من وصف عربي واحد: حدّاد وورشة، بحر وسفينة وموج، جبل ووادٍ ونهر، مدينة وشارع وسيارة أو ماشي، غابة وحيوان، صحراء وقافلة، سماء وحمامة أو طائرة، قلعة وبوابة تاريخية. شخصيات ثابتة بحركة حقيقية، كاميرا واسعة/قريبة/تقترب، نهار/غروب/ليل، طقس، صوت مصنّع متزامن لكل مشهد، مثال جاهز لكل مشهد، ووصف لا يطابق يُقال بصراحة مع أقرب مشهد وقائمة المشاهد. معاينة حية وتصدير 720×1280 بالخلفية مع حارس أسود وصامت. CGI خفيف من مكتبة أصلية بالوصف، مش توليد حر كامل ومش فوتوغرافي وأخف من رندر Blender النهائي. إشعارات بناء وفحص Gitleaks بالـworkflow." \
-            || gh release upload v2.0 Arabic-Cinematic-Engine-v2.0.apk --clobber
+          gh release create v2.1 Arabic-Cinematic-Engine-v2.1.apk \
+            --title "محرك الوثائقي العربي v2.1" \
+            --notes "الإصدار 2.1: جولة واقعية جناح CGI — خامات إجرائية أعمق (حجر بشقوق وبقع، خشب بعروق وعقد، معدن بلمعة وخدوش، جلد وقماش بغرز وطيّات، ماء بلمعان وانعكاس، رمل بتموّجات، ورق شجر بعناقيد)، إضاءة اتجاهية ونار نابضة، ظلال أرضية وتلامس متعددة الطبقات، انعكاس ماء ومعدن، ضباب وعمق جوي، تدرج لوني سينمائي دافئ/بارد مع فينييت وحبيبات فيلم حتمية، تفاصيل وجه ولحية وأصابع وملابس، وحركة أثقل بارتداد واهتزاز كاميرا عند التلامس — بكل المشاهد الثمانية والحدّاد أولاً. وضعان صريحان: معاينة سريعة بتصدير عادي 720×1280، وجودة عالية أبطأ بالخلفية 1080×1920 بخامات وجسيمات أكثف وظلال أدق، مع تقدير زمن معروض قبل التصدير مبني على قياس إطار معاينة فعلي على الهاتف. أقرب لرندر Blender الأصلي بالخامات والإضاءة، ومش مساوٍ إله ومش فوتوغرافي؛ مكتبة أصلية ثابتة بالوصف ومحلّل محلي صريح مش LLM وبلا أصول خارجية. شارة 2.1 فوق، رجوع داخل التطبيق، تصدير خلفية مع تقدم وإيقاف وإرشاد بطارية وحارس أسود/صامت. إشعارات بناء وفحص Gitleaks بالـworkflow." \
+            || gh release upload v2.1 Arabic-Cinematic-Engine-v2.1.apk --clobber
 
       - name: إشعار بناء «إشعارات عبد»
         if: always()

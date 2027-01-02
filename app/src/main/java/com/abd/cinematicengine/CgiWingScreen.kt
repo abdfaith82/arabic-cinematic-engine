@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -114,6 +115,13 @@ fun CgiWingScreen(
     var status by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var askBlankTitle by remember { mutableStateOf(false) }
+    // v2.1 explicit quality modes + measured preview frame cost
+    var quality by remember { mutableStateOf(CgiQuality.FAST) }
+    var measuredPreviewMs by remember { mutableFloatStateOf(0f) }
+    // Back stack: dialog closes first, wing returns home; the
+    // root double-press exit lives in MainActivity.
+    BackHandler(enabled = askBlankTitle) { askBlankTitle = false }
+    BackHandler(enabled = !askBlankTitle) { onExit() }
     val cancelFlag = remember { AtomicBoolean(false) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
@@ -136,13 +144,22 @@ fun CgiWingScreen(
         val p = plan
         if (p == null) null else {
             val bmp = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888)
-            CgiPainter.draw(Canvas(bmp), 360f, 640f, p, previewT)
+            // معاينة سريعة always; measure its real frame cost on
+            // this phone to ground the export time estimate.
+            val started = System.nanoTime()
+            CgiPainter.draw(Canvas(bmp), 360f, 640f, p, previewT,
+                CgiQuality.FAST)
+            val ms = (System.nanoTime() - started) / 1_000_000f
+            if (ms > 0.2f) measuredPreviewMs =
+                if (measuredPreviewMs <= 0f) ms
+                else measuredPreviewMs * 0.7f + ms * 0.3f
             bmp
         }
     }
 
     fun startExport() {
         val snapshot = plan ?: return
+        val exportQuality = quality
         errorText = null
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -167,7 +184,7 @@ fun CgiWingScreen(
                     for (frac in listOf(0.1f, 0.5f, 0.9f)) {
                         val bmp = Bitmap.createBitmap(180, 320, Bitmap.Config.ARGB_8888)
                         CgiPainter.draw(Canvas(bmp), 180f, 320f, snapshot,
-                            snapshot.durationSec * frac)
+                            snapshot.durationSec * frac, exportQuality)
                         val px = IntArray(180 * 320)
                         bmp.getPixels(px, 0, 180, 0, 0, 180, 320)
                         val sampled = IntArray(px.size / 16) { px[it * 16] }
@@ -184,19 +201,23 @@ fun CgiWingScreen(
                     context, snapshot.title.ifBlank {
                         "جناح CGI ${snapshot.scene.ar}"
                     })
-                status = "عم نرسم ونصدّر 720×1280 بالخلفية، فيك تطلع من التطبيق وتقفل الهاتف..."
+                status = "عم نرسم ونصدّر ${exportQuality.ar} " +
+                    "${exportQuality.exportLabelAr} بالخلفية، فيك تطلع " +
+                    "من التطبيق وتقفل الهاتف..."
                 notifyProgress(status, 0.05f)
                 withContext(Dispatchers.Default) {
                     VideoRenderer.renderCustom(
-                        snapshot.durationSec.toDouble(), pcm, outFile, 720, 1280,
+                        snapshot.durationSec.toDouble(), pcm, outFile,
+                        exportQuality.exportW, exportQuality.exportH,
                         onProgress = { p ->
                             progress = p
                             notifyProgress("تصدير جناح CGI: ${(p * 100).toInt()}%", p)
                         },
                         isCancelled = { cancelFlag.get() },
-                        fps = 24, bitrateMbps = 7
+                        fps = 24, bitrateMbps = exportQuality.bitrateMbps
                     ) { canvas, w, h, t ->
-                        CgiPainter.draw(canvas, w.toFloat(), h.toFloat(), snapshot, t.toFloat())
+                        CgiPainter.draw(canvas, w.toFloat(), h.toFloat(),
+                            snapshot, t.toFloat(), exportQuality)
                     }
                 }
                 if (!outFile.exists() || outFile.length() < 10_000) {
@@ -226,7 +247,7 @@ fun CgiWingScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 2.0", color = Color(0xFF141414),
+                Text("الإصدار 2.1", color = Color(0xFF141414),
                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
@@ -454,14 +475,54 @@ fun CgiWingScreen(
                 }, modifier = Modifier.fillMaxWidth()) { Text("💾 احفظ المسودة") }
             }
             CgiSection("⬇️ تصدير الفيلم") {
+                Text("وضع الجودة", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (q in CgiQuality.values()) {
+                        FilterChip(selected = quality == q,
+                            onClick = { quality = q },
+                            label = { Text(
+                                if (q == CgiQuality.FAST)
+                                    "⚡ معاينة سريعة — تصدير 720×1280"
+                                else "🎞️ جودة عالية — تصدير 1080×1920"
+                            ) })
+                    }
+                }
                 Text(
-                    "تصدير عمودي 720×1280 بـ24 إطاراً بالثانية مع " +
-                        CgiScenes.soundAr(current) + ". بيشتغل " +
-                        "بالخلفية: فيك تطلع من التطبيق أو تقفل الهاتف، وبيوصلك " +
-                        "إشعار تقدم، والفيلم بيظهر بفيديوهاتي وبمجلد الأفلام. " +
-                        "إذا هاتفك بيقيّد التطبيقات بقوة لتوفير البطارية، اسمح " +
-                        "للمحرك بالعمل دون قيود: إعدادات الهاتف ← التطبيقات ← " +
-                        "محرك الوثائقي العربي ← البطارية ← دون قيود.",
+                    if (quality == CgiQuality.FAST)
+                        "المعاينة سريعة والتصدير العادي 720×1280 بـ24 " +
+                            "إطاراً بالثانية — الأسرع على الهاتف."
+                    else
+                        "المعاينة بتضل سريعة، والتصدير جودة عالية " +
+                            "1080×1920 أبطأ بالخلفية: خامات أكثف، " +
+                            "جسيمات أكثر، ظلال أدق وتنعيم أعلى. " +
+                            "مش مساوٍ لرندر Blender الأصلي، بس أقرب " +
+                            "منه بالخامات والإضاءة والتدرج اللوني.",
+                    color = Color(0xFFA8B2CD), fontSize = 14.sp
+                )
+                val estimate = CgiQualityModel.estimate(
+                    current.durationSec, quality,
+                    if (measuredPreviewMs > 0f) measuredPreviewMs
+                    else CgiQualityModel.ASSUMED_PREVIEW_MS
+                )
+                Text(
+                    estimate.labelAr(quality, measuredPreviewMs > 0f) +
+                        if (measuredPreviewMs > 0f)
+                            " كلفة إطار المعاينة المقاسة: " +
+                                String.format("%.1f", measuredPreviewMs) +
+                                " مللي/إطار عند 360×640."
+                        else "",
+                    color = Color(0xFFFFD54F), fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "تصدير عمودي ${quality.exportLabelAr} بـ24 إطاراً " +
+                        "بالثانية مع " + CgiScenes.soundAr(current) +
+                        ". بيشتغل بالخلفية: فيك تطلع من التطبيق أو " +
+                        "تقفل الهاتف، وبيوصلك إشعار تقدم، والفيلم " +
+                        "بيظهر بفيديوهاتي وبمجلد الأفلام. إذا هاتفك " +
+                        "بيقيّد التطبيقات بقوة لتوفير البطارية، اسمح " +
+                        "للمحرك بالعمل دون قيود: إعدادات الهاتف ← " +
+                        "التطبيقات ← محرك الوثائقي العربي ← البطارية ← دون قيود.",
                     color = Color(0xFFA8B2CD), fontSize = 14.sp
                 )
                 OutlinedButton(onClick = {
@@ -491,7 +552,8 @@ fun CgiWingScreen(
                             description = description.trim()))
                         if (title.isBlank()) askBlankTitle = true else startExport()
                     }, modifier = Modifier.fillMaxWidth()) {
-                        Text("⬇️ صدّر بالخلفية 720×1280", fontSize = 17.sp)
+                        Text("⬇️ صدّر بالخلفية ${quality.ar} " +
+                            quality.exportLabelAr, fontSize = 17.sp)
                     }
                 }
             }

@@ -1516,7 +1516,7 @@ fun CodeBuildWingScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 2.0", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("الإصدار 2.1", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(

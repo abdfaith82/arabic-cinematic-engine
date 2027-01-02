@@ -42,6 +42,99 @@ enum class CgiSparks(val ar: String, val count: Int) {
     LIGHT("خفيف", 26), STRONG("قوي", 72)
 }
 
+/**
+ * v2.1 two explicit quality modes. [FAST] is the quick preview and
+ * the normal 720x1280 export; [HIGH] keeps the same fast preview
+ * but exports slower at 1080x1920 with denser procedural texture,
+ * more particles and finer layered shadows. Honestly still the
+ * same fixed library and software rasterizer — closer in texture,
+ * light and grade to the Blender final, never equal to it.
+ */
+enum class CgiQuality(
+    val ar: String, val exportW: Int, val exportH: Int,
+    val textureDensity: Float, val particleScale: Float,
+    val shadowLayers: Int, val grainAlpha: Int,
+    val detailFactor: Float, val bitrateMbps: Int,
+    val encoderMsPerFrame: Float
+) {
+    FAST("معاينة سريعة", 720, 1280, 1.0f, 1.0f, 3, 7, 1.0f, 7, 6f),
+    HIGH("جودة عالية", 1080, 1920, 2.2f, 1.8f, 5, 10, 1.9f, 14, 14f);
+
+    val exportLabelAr: String get() = "$exportW×$exportH"
+    fun scaledCount(base: Int): Int =
+        max(1, kotlin.math.round(base * textureDensity).toInt())
+    fun scaledParticles(base: Int): Int =
+        max(1, kotlin.math.round(base * particleScale).toInt())
+}
+
+object CgiQualityModel {
+    const val PREVIEW_W = 360
+    const val PREVIEW_H = 640
+    const val EXPORT_FPS = 24
+    /** Fallback only until the wing measures a real preview frame
+     *  on the user's phone; the UI then replaces it. */
+    const val ASSUMED_PREVIEW_MS = 9f
+
+    fun frameCount(durationSec: Float): Int =
+        max(1, kotlin.math.ceil(durationSec * EXPORT_FPS).toInt())
+
+    /** Estimated export frame cost, scaled from a measured
+     *  360x640 preview frame by pixel count and detail factor,
+     *  plus a fixed encoder allowance per frame. */
+    fun msPerExportFrame(quality: CgiQuality, measuredPreviewMs: Float): Float {
+        val previewMs = measuredPreviewMs.coerceIn(0.5f, 120f)
+        val pixelRatio = (quality.exportW.toFloat() * quality.exportH) /
+            (PREVIEW_W.toFloat() * PREVIEW_H)
+        return previewMs * pixelRatio * quality.detailFactor +
+            quality.encoderMsPerFrame
+    }
+
+    data class Estimate(
+        val frames: Int, val msPerFrame: Float,
+        val seconds: Float, val lowSeconds: Float, val highSeconds: Float
+    ) {
+        fun labelAr(quality: CgiQuality, measured: Boolean): String {
+            fun fmt(sec: Float): String =
+                if (sec < 90f) "${max(1, kotlin.math.round(sec).toInt())} ثانية"
+                else String.format("%.1f دقيقة", sec / 60f)
+            val basis = if (measured)
+                "مبني على قياس إطار معاينة فعلي على هاتفك"
+            else "تقدير أولي قبل قياس هاتفك"
+            return "تقدير زمن تصدير ${quality.ar} ${quality.exportLabelAr}: " +
+                "حوالي ${fmt(lowSeconds)}–${fmt(highSeconds)} " +
+                "($frames إطاراً، ${String.format("%.0f", msPerFrame)} مللي/إطار، $basis). " +
+                "الزمن الفعلي بيختلف حسب حرارة الهاتف وبطاريته."
+        }
+    }
+
+    fun estimate(
+        durationSec: Float, quality: CgiQuality,
+        measuredPreviewMs: Float = ASSUMED_PREVIEW_MS
+    ): Estimate {
+        val frames = frameCount(durationSec)
+        val ms = msPerExportFrame(quality, measuredPreviewMs)
+        val sec = frames * ms / 1000f + 1.2f // sound synth + guards
+        return Estimate(frames, ms, sec, sec * 0.75f, sec * 1.45f)
+    }
+
+    /** Deterministic film grain: same frame+cell, same value, on
+     *  every render — no flickering random noise between exports. */
+    fun grainValue(frame: Int, cellX: Int, cellY: Int): Int {
+        var h = frame * 374761393 + cellX * 668265263 + cellY * 1274126177
+        h = (h xor (h ushr 13)) * 1274126177
+        h = h xor (h ushr 16)
+        return (h and 0xFF)
+    }
+
+    /** Deterministic 0..1 hash for texture placement. */
+    fun hash01(seed: Int): Float {
+        var h = seed * 1103515245 + 12345
+        h = (h xor (h ushr 13)) * 1274126177
+        h = h xor (h ushr 16)
+        return (h and 0xFFFF) / 65535f
+    }
+}
+
 data class CgiVec(val x: Float, val y: Float, val z: Float) {
     operator fun plus(o: CgiVec) = CgiVec(x + o.x, y + o.y, z + o.z)
     operator fun minus(o: CgiVec) = CgiVec(x - o.x, y - o.y, z - o.z)
@@ -103,12 +196,14 @@ object CgiWing {
     const val EXAMPLE_AR = "حدّاد يضرب الحديد خمس ضربات والشرر يتطاير ثم يفحصه"
     const val HONEST_AR =
         "هيدا CGI فوري خفيف على تلفونك، أخف من رندر Blender النهائي " +
-            "اللي أخد ساعات على جهاز نهى، ومش فوتوغرافي. المشاهد من " +
-            "مكتبة أصلية ثابتة بالوصف (حدّاد، بحر، جبل ووادٍ، مدينة، " +
-            "غابة، صحراء، سماء، قلعة) مش توليد حر كامل: وصفك بيختار " +
-            "المشهد وعناصره وكاميرته ووقته وطقسه. محرك ثلاثي الأبعاد " +
-            "أصلي بالكود (راستر 3D برمجي على Canvas) بلا أصول خارجية " +
-            "وبلا حساب، والمحلّل محلي بقواعد صريحة مش LLM."
+            "اللي أخد ساعات على جهاز نهى، ومش فوتوغرافي ومش مساوٍ " +
+            "للأصلي. بالإصدار 2.1 قرّبنا الخامات والإضاءة والظلال " +
+            "والتدرج اللوني من الأصلي أكثر، وضلّت المشاهد من مكتبة " +
+            "أصلية ثابتة بالوصف (حدّاد، بحر، جبل ووادٍ، مدينة، غابة، " +
+            "صحراء، سماء، قلعة) مش توليد حر كامل: وصفك بيختار المشهد " +
+            "وعناصره وكاميرته ووقته وطقسه. محرك ثلاثي الأبعاد أصلي " +
+            "بالكود (راستر 3D برمجي على Canvas) بلا أصول خارجية وبلا " +
+            "حساب، والمحلّل محلي بقواعد صريحة مش LLM."
     const val INTRO_SEC = 0.35f
 
     private val numberWords = listOf(
@@ -303,7 +398,9 @@ object CgiWing {
                     // wind-up: hips coil, hammer climbs. Start exactly
                     // where the previous phase ended (intro raised /
                     // previous rebound) so the pose never jumps.
-                    val q = easeOut(p / 0.45f)
+                    // heavier: slow coil, brief dwell at the top
+                    val rawQ = (p / 0.45f).coerceIn(0f, 1f)
+                    val q = easeOut(rawQ * rawQ * (3f - 2f * rawQ))
                     val start = if (strikeIndex == 0) raised
                         else contactPoint(plan, strikeIndex - 1) +
                             CgiVec(-0.34f, 0.42f, 0f)
@@ -328,7 +425,9 @@ object CgiWing {
                 else -> {
                     // rebound with a small overshoot, wrist snaps back
                     val q = easeOut((p - 0.70f) / 0.30f)
-                    val over = sin(q * PI.toFloat()) * 0.05f
+                    // heavier rebound: overshoot then settle
+                    val over = sin(q * PI.toFloat()) * 0.075f -
+                        sin(q * 2f * PI.toFloat()) * 0.018f * (1f - q)
                     hammerHead = contact.lerp(rebound, q) +
                         CgiVec(-over * 0.4f, over, 0f)
                     raiseAmt = 0.45f * q
@@ -344,7 +443,14 @@ object CgiWing {
         val hammerGrip = hammerHead + gripOffset * (0.56f / max(0.01f, gripLen))
 
         // body chain: hip bob + torso lean follow the strike
-        val bob = -0.035f * effort + 0.02f * raiseAmt
+        // impact settle: body dips and recovers after each contact
+        val lastContact = contacts.lastOrNull { it <= t }
+        val settle = if (lastContact == null) 0f else {
+            val age = t - lastContact
+            if (age > 0.45f) 0f
+            else -0.028f * sin(age * 22f) * exp(-age * 9f).toFloat()
+        }
+        val bob = -0.035f * effort + 0.02f * raiseAmt + settle
         val lean = -0.10f + 0.30f * (1f - raiseAmt) * effort +
             0.06f * inspectLift
         val hip = CgiVec(-0.62f + 0.05f * (1f - raiseAmt), 0.98f + bob, 0.02f)
@@ -387,11 +493,23 @@ object CgiWing {
         )
     }
 
+    /** Deterministic camera micro-shake after hammer contact:
+     *  zero before contact, decaying oscillation after it. */
+    fun cameraShakeAt(plan: CgiPlan, timeSec: Float): Float {
+        val last = contactTimes(plan).lastOrNull { it <= timeSec }
+            ?: return 0f
+        val age = timeSec - last
+        if (age > 0.4f) return 0f
+        return 0.012f * sin(age * 55f) * exp(-age * 11f).toFloat()
+    }
+
     // ---------- sparks: ballistic, only from contact ----------
 
     data class Spark(val pos: CgiVec, val vel: CgiVec, val life: Float)
 
-    fun sparksAt(plan: CgiPlan, timeSec: Float): List<Spark> {
+    fun sparksAt(
+        plan: CgiPlan, timeSec: Float, particleScale: Float = 1f
+    ): List<Spark> {
         val contacts = contactTimes(plan)
         val idx = contacts.indexOfLast { it <= timeSec }
         if (idx < 0) return emptyList()
@@ -399,8 +517,10 @@ object CgiWing {
         if (dt > 0.6f) return emptyList()
         val origin = contactPoint(plan, idx)
         val rnd = Random(1000L + idx * 977L)
-        val out = ArrayList<Spark>(plan.sparks.count)
-        for (i in 0 until plan.sparks.count) {
+        val count = max(1,
+            kotlin.math.round(plan.sparks.count * particleScale).toInt())
+        val out = ArrayList<Spark>(count)
+        for (i in 0 until count) {
             val ang = rnd.nextFloat() * 2f * PI.toFloat()
             val speed = 0.7f + rnd.nextFloat() * 1.9f
             val vx = cos(ang) * speed * 0.75f

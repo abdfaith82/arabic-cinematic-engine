@@ -41,14 +41,88 @@ internal fun cgiMix(c1: Int, c2: Int, t: Float): Int {
     return Color.rgb(ch(16), ch(8), ch(0))
 }
 
+/**
+ * v2.1 cinematic grade shared by every scene incl. the forge:
+ * warm/cool split toning, directional light wash, atmospheric
+ * haze, vignette and deterministic light film grain. Drawn before
+ * the title so text stays clean. Same frame code for preview and
+ * export; [CgiQuality.HIGH] only raises grain/texture density.
+ */
+internal fun cgiCinematicFinish(
+    canvas: Canvas, w: Float, h: Float, plan: CgiPlan, t: Float,
+    quality: CgiQuality, paint: Paint
+) {
+    paint.style = Paint.Style.FILL
+    // directional wash: light from upper right, shade lower left
+    paint.shader = LinearGradient(
+        w, 0f, 0f, h,
+        Color.argb(30, 255, 236, 200), Color.argb(34, 8, 12, 28),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    // warm highlights / cool shadows split tone
+    paint.shader = android.graphics.RadialGradient(
+        w * 0.82f, h * 0.16f, w * 1.05f,
+        Color.argb(34, 255, 166, 88), Color.TRANSPARENT,
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = LinearGradient(
+        0f, h * 0.55f, 0f, h,
+        Color.TRANSPARENT, Color.argb(38, 36, 62, 96),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    // atmospheric depth haze near the horizon band
+    val hazeAlpha = when (plan.timeOfDay) {
+        CgiTimeOfDay.DAY -> 26
+        CgiTimeOfDay.SUNSET -> 40
+        CgiTimeOfDay.NIGHT -> 30
+    } + if (plan.weather == CgiWeather.FOG) 46 else 0
+    paint.shader = LinearGradient(
+        0f, h * 0.34f, 0f, h * 0.68f,
+        Color.TRANSPARENT,
+        Color.argb(hazeAlpha, 216, 222, 235),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, h * 0.34f, w, h * 0.68f, paint)
+    paint.shader = null
+    // deterministic film grain (sparse cells, seeded by frame)
+    val frame = (t * CgiQualityModel.EXPORT_FPS).toInt()
+    val dots = quality.scaledCount(520)
+    val cell = max(1.4f, w / 420f)
+    for (i in 0 until dots) {
+        val gx = CgiQualityModel.hash01(frame * 100003 + i * 37) * w
+        val gy = CgiQualityModel.hash01(frame * 99991 + i * 53 + 7) * h
+        val v = CgiQualityModel.grainValue(frame, i % 97, i / 97)
+        paint.color = if (v > 127) Color.WHITE else Color.BLACK
+        paint.alpha = (quality.grainAlpha * (0.35f +
+            0.65f * kotlin.math.abs(v - 127) / 127f)).toInt()
+        canvas.drawRect(gx, gy, gx + cell, gy + cell, paint)
+    }
+    paint.alpha = 255
+    // vignette
+    paint.shader = android.graphics.RadialGradient(
+        w / 2f, h / 2f, h * 0.70f,
+        Color.TRANSPARENT, Color.argb(118, 0, 0, 0),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = null
+}
+
 internal class SceneRaster(
     private val canvas: Canvas,
     val w: Float,
     val h: Float,
     val plan: CgiPlan,
     val t: Float,
-    heroX: Float
+    heroX: Float,
+    val quality: CgiQuality = CgiQuality.FAST
 ) {
+    /** Texture/particle count for this quality mode. */
+    fun n(base: Int): Int = quality.scaledCount(base)
+    fun np(base: Int): Int = quality.scaledParticles(base)
     val progress: Float = (t / max(0.1f, plan.durationSec)).coerceIn(0f, 1f)
     private val dollyEase = progress * progress * (3f - 2f * progress)
     private val camZ = when (plan.camera) {
@@ -101,9 +175,23 @@ internal class SceneRaster(
             }
             path.close()
             paint.style = Paint.Style.FILL
-            paint.color = color
-            paint.alpha = alpha
+            // v2.1 directional light: every face grades light at
+            // the top to shade at the bottom instead of flat fill
+            val minY = pts.minOf { it.y }; val maxY = pts.maxOf { it.y }
+            if (maxY - minY > 6f) {
+                fun argb(c: Int): Int = Color.argb(
+                    alpha, (c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
+                paint.shader = LinearGradient(
+                    0f, minY, 0f, maxY,
+                    argb(cgiShade(color, 1.10f)),
+                    argb(cgiShade(color, 0.86f)),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                paint.color = color; paint.alpha = alpha
+            }
             canvas.drawPath(path, paint)
+            paint.shader = null
             paint.alpha = 255
         })
     }
@@ -128,6 +216,24 @@ internal class SceneRaster(
             CgiVec(x0, y0, z0), CgiVec(x0, y0, z1),
             CgiVec(x0, y1, z1), CgiVec(x0, y1, z0)
         ), cgiShade(color, ambient * light * 0.74f))
+        // contact AO at the base + lit top edge (v2.1 realism)
+        val aoH = min(0.10f, sy * 0.22f)
+        poly(listOf(
+            CgiVec(x0, y0, z1 + 0.002f), CgiVec(x1, y0, z1 + 0.002f),
+            CgiVec(x1, y0 + aoH, z1 + 0.002f), CgiVec(x0, y0 + aoH, z1 + 0.002f)
+        ), 0xFF000000.toInt(), alpha = 52)
+        capsule(CgiVec(x0, y1, z1 + 0.002f), CgiVec(x1, y1, z1 + 0.002f),
+            0.010f, cgiMix(color, 0xFFFFFFFF.toInt(), 0.45f), alpha = 120)
+        // faint surface grain lines on the front face
+        val grainLines = n(3)
+        for (i in 1..grainLines) {
+            val gy = y0 + sy * i / (grainLines + 1f)
+            val jitter = (CgiQualityModel.hash01(
+                (center.x * 91 + center.y * 57 + i * 13).toInt()) - 0.5f) * sy * 0.05f
+            capsule(CgiVec(x0 + sx * 0.04f, gy + jitter, z1 + 0.002f),
+                CgiVec(x1 - sx * 0.04f, gy - jitter, z1 + 0.002f),
+                0.006f, cgiShade(color, 0.78f), alpha = 70)
+        }
     }
 
     fun capsule(a: CgiVec, b: CgiVec, radius: Float, color: Int, alpha: Int = 255) {
@@ -140,6 +246,17 @@ internal class SceneRaster(
             paint.color = color
             paint.alpha = alpha
             canvas.drawLine(pa.x, pa.y, pb.x, pb.y, paint)
+            // cylindrical shading: lit rim offset toward the light
+            if (radius >= 0.035f && alpha > 200) {
+                val dx = pb.x - pa.x; val dy = pb.y - pa.y
+                val len = max(1f, kotlin.math.sqrt(dx * dx + dy * dy))
+                val off = paint.strokeWidth * 0.24f
+                val ox = -dy / len * off; val oy = dx / len * off - off * 0.4f
+                paint.strokeWidth = max(1.5f, paint.strokeWidth * 0.34f)
+                paint.color = cgiMix(color, 0xFFFFFFFF.toInt(), 0.30f)
+                paint.alpha = 88
+                canvas.drawLine(pa.x + ox, pa.y + oy, pb.x + ox, pb.y + oy, paint)
+            }
             paint.alpha = 255
         })
     }
@@ -154,6 +271,15 @@ internal class SceneRaster(
                 p.x - radius * p.scale, p.y - radius * ry * p.scale,
                 p.x + radius * p.scale, p.y + radius * ry * p.scale
             ), paint)
+            if (radius >= 0.09f && alpha > 200) {
+                paint.color = cgiMix(color, 0xFFFFFFFF.toInt(), 0.38f)
+                paint.alpha = 52
+                val hr = radius * p.scale * 0.52f
+                canvas.drawOval(RectF(
+                    p.x - hr * 1.25f, p.y - radius * ry * p.scale * 0.78f,
+                    p.x + hr * 0.35f, p.y - radius * ry * p.scale * 0.05f
+                ), paint)
+            }
             paint.alpha = 255
         })
     }
@@ -163,11 +289,22 @@ internal class SceneRaster(
         items.add(Item(p.depth + 0.4f) {
             paint.style = Paint.Style.FILL
             paint.color = Color.BLACK
-            paint.alpha = alpha
-            canvas.drawOval(RectF(
-                p.x - rx * p.scale, p.y - rz * p.scale * 0.42f,
-                p.x + rx * p.scale, p.y + rz * p.scale * 0.42f
-            ), paint)
+            // v2.1 multi-layer contact shadow: wide faint penumbra
+            // down to a dark contact core, offset from the light
+            val layers = quality.shadowLayers
+            for (i in layers downTo 1) {
+                val f = i.toFloat() / layers
+                val grow = 1f + (f - 0.35f) * 0.85f
+                paint.alpha = (alpha * (0.16f + 0.84f * (1f - f) *
+                    (1f - f))).toInt().coerceIn(4, 255)
+                val ox = rx * p.scale * 0.14f * f
+                canvas.drawOval(RectF(
+                    p.x - rx * grow * p.scale + ox,
+                    p.y - rz * grow * p.scale * 0.42f,
+                    p.x + rx * grow * p.scale + ox,
+                    p.y + rz * grow * p.scale * 0.42f
+                ), paint)
+            }
             paint.alpha = 255
         })
     }
@@ -193,7 +330,7 @@ internal class SceneRaster(
                 paint.strokeCap = Paint.Cap.ROUND
                 paint.strokeWidth = max(1.5f, w * 0.0035f)
                 paint.color = 0xFFBFD8F2.toInt()
-                for (i in 0 until 90) {
+                for (i in 0 until np(90)) {
                     val seed = (i * 37 % 100) / 100f
                     val seed2 = (i * 53 % 100) / 100f
                     val x = ((seed + t * 0.06f) % 1f) * w
@@ -206,7 +343,7 @@ internal class SceneRaster(
             CgiWeather.SNOW -> {
                 paint.style = Paint.Style.FILL
                 paint.color = Color.WHITE
-                for (i in 0 until 80) {
+                for (i in 0 until np(80)) {
                     val seed = (i * 41 % 100) / 100f
                     val seed2 = (i * 59 % 100) / 100f
                     val x = ((seed + 0.02f * sin(t + i)) % 1f) * w
@@ -221,7 +358,7 @@ internal class SceneRaster(
                 paint.strokeCap = Paint.Cap.ROUND
                 paint.strokeWidth = max(1.5f, w * 0.003f)
                 paint.color = Color.WHITE
-                for (i in 0 until 26) {
+                for (i in 0 until np(26)) {
                     val seed = (i * 47 % 100) / 100f
                     val seed2 = (i * 31 % 100) / 100f
                     val x = ((seed + t * 0.55f) % 1.2f - 0.1f) * w
@@ -243,14 +380,9 @@ internal class SceneRaster(
             }
             CgiWeather.CLEAR -> Unit
         }
-        // Vignette + title, same finish as the forge.
+        // v2.1 cinematic grade + vignette + grain, then title.
+        cgiCinematicFinish(canvas, w, h, plan, t, quality, paint)
         paint.style = Paint.Style.FILL
-        paint.shader = android.graphics.RadialGradient(
-            w / 2f, h / 2f, h * 0.72f,
-            Color.TRANSPARENT, Color.argb(95, 0, 0, 0), Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
         if (plan.title.isNotBlank()) {
             paint.color = Color.WHITE
             paint.alpha = 235
@@ -285,8 +417,12 @@ object CgiScenesPainter {
         }
     }
 
-    fun draw(canvas: Canvas, w: Float, h: Float, plan: CgiPlan, timeSec: Float) {
-        val r = SceneRaster(canvas, w, h, plan, timeSec, heroX(plan, timeSec))
+    fun draw(
+        canvas: Canvas, w: Float, h: Float, plan: CgiPlan, timeSec: Float,
+        quality: CgiQuality = CgiQuality.FAST
+    ) {
+        val r = SceneRaster(canvas, w, h, plan, timeSec,
+            heroX(plan, timeSec), quality)
         when (plan.scene) {
             CgiScene.SEA -> drawSea(r)
             CgiScene.MOUNTAIN -> drawMountain(r)
@@ -341,11 +477,23 @@ object CgiScenesPainter {
             CgiTimeOfDay.SUNSET -> 0xFFF2C4B0.toInt()
             CgiTimeOfDay.NIGHT -> 0xFF3A4664.toInt()
         }
+        val cloudShade = cgiShade(color, 0.82f)
+        r.disc(CgiVec(drift, y - 0.09f * s, z - 0.02f), 0.36f * s,
+            cloudShade, alpha = 205, ry = 0.50f)
         r.disc(CgiVec(drift, y, z), 0.34f * s, color, alpha = 225, ry = 0.55f)
         r.disc(CgiVec(drift + 0.30f * s, y - 0.05f * s, z), 0.26f * s, color,
             alpha = 225, ry = 0.55f)
         r.disc(CgiVec(drift - 0.30f * s, y - 0.06f * s, z), 0.24f * s, color,
             alpha = 225, ry = 0.55f)
+        // lit top puffs (v2.1 volume)
+        val puff = cgiMix(color, 0xFFFFFFFF.toInt(), 0.35f)
+        for (i in 0 until r.n(4)) {
+            val px = drift + (CgiQualityModel.hash01(i * 31 +
+                (x * 10).toInt()) - 0.5f) * 0.62f * s
+            r.disc(CgiVec(px, y + 0.10f * s, z + 0.03f),
+                (0.13f + 0.07f * CgiQualityModel.hash01(i * 17)) * s,
+                puff, alpha = 150, ry = 0.62f)
+        }
     }
 
     private fun ground(r: SceneRaster, color: Int, horizonZ: Float = -3.0f) {
@@ -359,6 +507,24 @@ object CgiScenesPainter {
             CgiVec(-4.2f, -0.9f, 3.4f), CgiVec(4.2f, -0.9f, 3.4f),
             CgiVec(4.2f, 0f, 3.4f), CgiVec(-4.2f, 0f, 3.4f)
         ), cgiShade(color, r.ambient * 0.92f))
+        // v2.1 ground texture: deterministic speckles + tonal
+        // patches so large ground planes stop reading flat
+        for (i in 0 until r.n(46)) {
+            val gx = -3.6f + CgiQualityModel.hash01(i * 41 + 3) * 7.2f
+            val gz = horizonZ + 0.3f +
+                CgiQualityModel.hash01(i * 59 + 11) * (3.1f - horizonZ)
+            val dark = i % 3 != 0
+            r.disc(CgiVec(gx, 0.012f, gz),
+                0.05f + 0.11f * CgiQualityModel.hash01(i * 23),
+                cgiShade(color, r.ambient * if (dark) 0.84f else 1.14f),
+                alpha = 96, ry = 0.38f)
+        }
+        // aerial perspective: pale haze strip at the horizon
+        r.poly(listOf(
+            CgiVec(-4.2f, 0.02f, horizonZ + 0.85f),
+            CgiVec(4.2f, 0.02f, horizonZ + 0.85f),
+            CgiVec(4.2f, 0.02f, horizonZ), CgiVec(-4.2f, 0.02f, horizonZ)
+        ), 0xFFD8DEEB.toInt(), alpha = 44)
     }
 
     private fun pine(r: SceneRaster, x: Float, z: Float, s: Float, swayPhase: Float) {
@@ -368,6 +534,10 @@ object CgiScenesPainter {
         val green2 = cgiShade(0xFF3A7D4A.toInt(), r.ambient)
         r.capsule(CgiVec(x, 0f, z), CgiVec(x + sway * 0.4f, 0.55f * s, z),
             0.055f * s, trunk)
+        // trunk grain
+        r.capsule(CgiVec(x - 0.02f * s, 0.04f, z + 0.04f),
+            CgiVec(x + sway * 0.4f - 0.015f * s, 0.5f * s, z + 0.04f),
+            0.012f * s, cgiShade(trunk, 0.72f), alpha = 160)
         for (i in 0..2) {
             val baseY = (0.42f + i * 0.42f) * s
             val half = (0.46f - i * 0.11f) * s
@@ -376,6 +546,23 @@ object CgiScenesPainter {
                 CgiVec(x - half, baseY, z), CgiVec(x + half, baseY, z),
                 CgiVec(tipX, baseY + 0.62f * s, z)
             ), if (i % 2 == 0) green else green2)
+            // shaded underside + needle clusters (v2.1)
+            r.poly(listOf(
+                CgiVec(x - half, baseY, z + 0.02f),
+                CgiVec(x + half, baseY, z + 0.02f),
+                CgiVec(x + half * 0.55f, baseY + 0.13f * s, z + 0.02f),
+                CgiVec(x - half * 0.55f, baseY + 0.13f * s, z + 0.02f)
+            ), cgiShade(green, 0.66f), alpha = 150)
+            for (k in 0 until r.n(7)) {
+                val fx = (CgiQualityModel.hash01(k * 29 + i * 101 +
+                    (x * 20).toInt()) - 0.5f) * 1.5f
+                val fy = CgiQualityModel.hash01(k * 43 + i * 7)
+                r.disc(CgiVec(x + fx * half + sway, baseY +
+                    (0.08f + fy * 0.42f) * s, z + 0.05f),
+                    0.055f * s, cgiShade(
+                        if (k % 3 == 0) 0xFF55A85E.toInt() else green2,
+                        r.ambient), alpha = 165, ry = 0.7f)
+            }
         }
     }
 
@@ -396,6 +583,26 @@ object CgiScenesPainter {
         r.disc(CgiVec(x + 0.40f * s + sway, 1.25f * s, z + 0.05f), 0.38f * s, leaf2, ry = 0.88f)
         r.disc(CgiVec(x + 0.1f * s + sway, 1.62f * s, z + 0.08f), 0.34f * s,
             cgiShade(0xFF6FC273.toInt(), r.ambient), ry = 0.88f)
+        // v2.1 leaf clusters: dark core, mid leaves, lit tips
+        for (k in 0 until r.n(16)) {
+            val ang = CgiQualityModel.hash01(k * 37 + (x * 20).toInt()) *
+                6.283f
+            val rad = 0.18f + 0.42f * CgiQualityModel.hash01(k * 53 + 5)
+            val lx = x + sway + cos(ang) * rad * s
+            val ly = (1.38f + sin(ang) * rad * 0.72f) * s
+            val lit = sin(ang) > 0.25f
+            r.disc(CgiVec(lx, ly, z + 0.10f + 0.03f * (k % 3)),
+                (0.075f + 0.05f * CgiQualityModel.hash01(k * 19)) * s,
+                cgiShade(when {
+                    lit -> 0xFF7CC97E.toInt()
+                    k % 3 == 0 -> 0xFF2E6B3E.toInt()
+                    else -> 0xFF4E9A56.toInt()
+                }, r.ambient), alpha = 175, ry = 0.8f)
+        }
+        // trunk grain + root flare shadow handled by caller shadows
+        r.capsule(CgiVec(x - 0.025f * s, 0.03f, z + 0.05f),
+            CgiVec(x + sway * 0.5f - 0.02f * s, 0.8f * s, z + 0.05f),
+            0.013f * s, cgiShade(0xFF4A3420.toInt(), r.ambient), alpha = 170)
     }
 
     private fun bird(r: SceneRaster, x: Float, y: Float, z: Float, s: Float, phase: Float) {
@@ -466,7 +673,30 @@ object CgiScenesPainter {
             r.capsule(shoulder, elbow, 0.060f * s, cgiShade(shirtC, shadeF))
             r.capsule(elbow, hand, 0.047f * s, cgiShade(skinC, shadeF))
             r.disc(hand, 0.052f * s, cgiShade(skinC, shadeF))
+            if (side > 0f) {
+                // fingers on the near hand (v2.1)
+                for (f in 0..2) {
+                    r.capsule(hand + CgiVec(0.03f * s,
+                        (0.02f - f * 0.028f) * s, 0.045f * s),
+                        hand + CgiVec(0.085f * s,
+                            (0.005f - f * 0.028f) * s, 0.045f * s),
+                        0.013f * s, cgiShade(skinC, shadeF * 0.94f))
+                }
+            }
         }
+        // clothing folds + waist seam + collar (v2.1)
+        for (f in 0..2) {
+            val fx = x + (-0.07f + f * 0.07f) * s
+            r.capsule(CgiVec(fx, baseY + 1.24f * s + bob, z + 0.13f * s),
+                CgiVec(fx + 0.02f * s, baseY + 0.88f * s + bob, z + 0.14f * s),
+                0.012f * s, cgiShade(shirtC, 0.74f), alpha = 150)
+        }
+        r.capsule(CgiVec(x - 0.13f * s, baseY + 0.86f * s + bob, z + 0.12f * s),
+            CgiVec(x + 0.15f * s, baseY + 0.86f * s + bob, z + 0.12f * s),
+            0.018f * s, cgiShade(pantsC, 0.8f))
+        r.capsule(chest + CgiVec(-0.08f * s, 0.10f * s, 0.10f * s),
+            chest + CgiVec(0.10f * s, 0.13f * s, 0.10f * s),
+            0.020f * s, cgiShade(shirtC, 0.82f))
         r.disc(head, 0.145f * s, skinC)
         // hair cap / hat, nose, eye
         r.disc(head + CgiVec(-0.02f * s, 0.055f * s, 0.03f * s), 0.135f * s,
@@ -479,6 +709,110 @@ object CgiScenesPainter {
         r.disc(head + CgiVec(0.13f * s, -0.01f * s, 0.06f * s), 0.030f * s, skinC)
         r.disc(head + CgiVec(0.085f * s, 0.03f * s, 0.10f * s), 0.016f * s,
             0xFF1A1410.toInt())
+        // v2.1 face: cheek shade, ear, brow, eye glint, hair strands
+        r.disc(head + CgiVec(0.055f * s, -0.045f * s, 0.105f * s),
+            0.045f * s, cgiShade(skinC, 0.90f), alpha = 120, ry = 0.8f)
+        r.disc(head + CgiVec(-0.015f * s, 0.0f, 0.125f * s), 0.032f * s,
+            cgiShade(skinC, 0.94f), ry = 1.15f)
+        r.capsule(head + CgiVec(0.045f * s, 0.075f * s, 0.11f * s),
+            head + CgiVec(0.115f * s, 0.068f * s, 0.11f * s),
+            0.011f * s, cgiShade(0xFF3A2A1E.toInt(), r.ambient))
+        r.disc(head + CgiVec(0.090f * s, 0.036f * s, 0.115f * s),
+            0.006f * s, 0xFFFFFFFF.toInt())
+        if (hat == null) {
+            for (k in 0..3) {
+                r.capsule(head + CgiVec((-0.11f + k * 0.055f) * s,
+                    0.115f * s, 0.09f * s),
+                    head + CgiVec((-0.13f + k * 0.06f) * s,
+                        0.02f * s, 0.09f * s),
+                    0.012f * s, cgiShade(0xFF2E2118.toInt(), r.ambient),
+                    alpha = 170)
+            }
+        }
+    }
+
+    // ---------- v2.1 procedural texture helpers ----------
+
+    /** Stone courses with per-block tint, cracks and stains. */
+    private fun stoneTexture(
+        r: SceneRaster, x0: Float, x1: Float, y0: Float, y1: Float,
+        z: Float, base: Int, rows: Int
+    ) {
+        val rowH = (y1 - y0) / rows
+        for (row in 0 until rows) {
+            val y = y0 + row * rowH
+            r.capsule(CgiVec(x0, y, z), CgiVec(x1, y, z), 0.011f,
+                cgiShade(base, r.ambient * 0.66f), alpha = 170)
+            val cols = r.n(5)
+            for (c in 0..cols) {
+                val bx = x0 + (x1 - x0) * c / cols +
+                    if (row % 2 == 0) 0f else (x1 - x0) / cols / 2f
+                if (bx > x1) continue
+                r.capsule(CgiVec(bx, y, z), CgiVec(bx, y + rowH, z),
+                    0.009f, cgiShade(base, r.ambient * 0.72f), alpha = 150)
+                val tint = 0.92f + 0.16f *
+                    CgiQualityModel.hash01(row * 71 + c * 37)
+                r.poly(listOf(
+                    CgiVec(bx + 0.015f, y + 0.015f, z - 0.002f),
+                    CgiVec(min(x1, bx + (x1 - x0) / cols) - 0.015f,
+                        y + 0.015f, z - 0.002f),
+                    CgiVec(min(x1, bx + (x1 - x0) / cols) - 0.015f,
+                        y + rowH - 0.015f, z - 0.002f),
+                    CgiVec(bx + 0.015f, y + rowH - 0.015f, z - 0.002f)
+                ), cgiShade(base, r.ambient * tint), alpha = 88)
+            }
+        }
+        // cracks + damp stains, deterministic
+        for (i in 0 until r.n(4)) {
+            var cx = x0 + CgiQualityModel.hash01(i * 43 + 9) * (x1 - x0)
+            var cy = y1 - CgiQualityModel.hash01(i * 29) * (y1 - y0) * 0.4f
+            for (k in 0..3) {
+                val nx = cx + (CgiQualityModel.hash01(i * 17 + k * 7) - 0.5f) * 0.14f
+                val ny = cy - rowH * 0.55f
+                r.capsule(CgiVec(cx, cy, z + 0.004f), CgiVec(nx, ny, z + 0.004f),
+                    0.007f, cgiShade(base, r.ambient * 0.5f), alpha = 180)
+                cx = nx; cy = ny
+            }
+            r.disc(CgiVec(x0 + CgiQualityModel.hash01(i * 61) * (x1 - x0),
+                y0 + 0.18f, z + 0.003f), 0.16f,
+                cgiShade(base, r.ambient * 0.62f), alpha = 66, ry = 1.5f)
+        }
+    }
+
+    /** Wood planks: grain lines, knots, plank seams. */
+    private fun woodTexture(
+        r: SceneRaster, x0: Float, x1: Float, y0: Float, y1: Float,
+        z: Float, base: Int
+    ) {
+        val lines = r.n(5)
+        for (i in 0..lines) {
+            val y = y0 + (y1 - y0) * i / lines
+            val wob = (CgiQualityModel.hash01(i * 31 + 4) - 0.5f) * 0.03f
+            r.capsule(CgiVec(x0, y, z), CgiVec(x1, y + wob, z), 0.008f,
+                cgiShade(base, r.ambient * 0.68f), alpha = 150)
+        }
+        for (i in 0 until r.n(3)) {
+            val kx = x0 + CgiQualityModel.hash01(i * 47 + 2) * (x1 - x0)
+            val ky = y0 + CgiQualityModel.hash01(i * 53 + 8) * (y1 - y0)
+            r.disc(CgiVec(kx, ky, z + 0.003f), 0.028f,
+                cgiShade(base, r.ambient * 0.55f), alpha = 190, ry = 0.75f)
+            r.disc(CgiVec(kx, ky, z + 0.004f), 0.014f,
+                cgiShade(base, r.ambient * 0.4f), alpha = 200, ry = 0.75f)
+        }
+    }
+
+    /** Short fur/feather strokes over a body span. */
+    private fun furStrokes(
+        r: SceneRaster, x: Float, y: Float, z: Float, s: Float,
+        color: Int, count: Int = 12
+    ) {
+        for (i in 0 until r.n(count)) {
+            val fx = x + (CgiQualityModel.hash01(i * 39 + 1) - 0.5f) * 0.78f * s
+            val fy = y + (CgiQualityModel.hash01(i * 57 + 6) - 0.5f) * 0.30f * s
+            r.capsule(CgiVec(fx, fy, z), CgiVec(fx + 0.07f * s,
+                fy - 0.025f * s, z), 0.009f * s,
+                cgiShade(color, r.ambient * 0.78f), alpha = 130)
+        }
     }
 
     // ---------- sea ----------
@@ -516,8 +850,8 @@ object CgiScenesPainter {
         ), cgiShade(seaColor, r.ambient * 0.96f))
         // sun glitter path
         if (r.plan.timeOfDay != CgiTimeOfDay.NIGHT) {
-            for (i in 0..7) {
-                val gz = -2.2f + i * 0.55f
+            for (i in 0 until r.np(16)) {
+                val gz = -2.2f + i * (4.4f / r.np(16))
                 val gx = 1.35f + 0.14f * sin(r.t * 2.2f + i * 1.9f)
                 val gw = 0.16f + i * 0.045f
                 r.capsule(CgiVec(gx - gw, 0.64f, gz), CgiVec(gx + gw, 0.64f, gz),
@@ -538,7 +872,34 @@ object CgiScenesPainter {
                 )
             }
         }
+        // moon glitter at night + scattered foam flecks (v2.1)
+        if (r.plan.timeOfDay == CgiTimeOfDay.NIGHT) {
+            for (i in 0 until r.np(12)) {
+                val gz = -2.0f + i * 0.36f
+                val gx = 1.45f + 0.16f * sin(r.t * 2f + i * 2.3f)
+                r.capsule(CgiVec(gx - 0.14f, 0.64f, gz),
+                    CgiVec(gx + 0.14f, 0.64f, gz), 0.016f,
+                    0xFFDCE8F8.toInt(), alpha = 130)
+            }
+        }
+        for (i in 0 until r.np(22)) {
+            val fx = -3.2f + CgiQualityModel.hash01(i * 41) * 6.4f +
+                0.2f * sin(r.t * 1.4f + i)
+            val fz = -2.2f + CgiQualityModel.hash01(i * 67) * 4.6f
+            r.capsule(CgiVec(fx - 0.09f, 0.645f, fz),
+                CgiVec(fx + 0.09f, 0.645f, fz), 0.013f,
+                cgiShade(0xFFEAF6FC.toInt(), r.ambient), alpha = 120)
+        }
         val hx = heroX(r.plan, r.t)
+        // hull reflection: broken dark streaks under the boat
+        for (i in 0 until r.n(7)) {
+            val rz = 0.55f + i * 0.22f
+            val rw = 0.75f - i * 0.07f
+            val sway = 0.08f * sin(r.t * 2.6f + i * 1.8f)
+            r.capsule(CgiVec(hx - rw + sway, 0.635f, rz),
+                CgiVec(hx + rw + sway, 0.635f, rz), 0.028f,
+                cgiShade(0xFF3A2415.toInt(), r.ambient), alpha = 84 - i * 8)
+        }
         // bob on the same 1.6s period as the wave sound swell
         val bob = 0.055f * sin(2f * PI.toFloat() * r.t / 1.6f)
         val roll = 0.05f * sin(2f * PI.toFloat() * r.t / 1.6f + 0.8f)
@@ -578,6 +939,17 @@ object CgiScenesPainter {
             CgiVec(hx + 0.90f, hullY + 0.20f + roll, 0.28f),
             CgiVec(hx - 0.88f, hullY + 0.13f - roll, 0.28f)
         ), cgiShade(0xFFB03A2A.toInt(), r.ambient))
+        woodTexture(r, hx - 0.88f, hx + 0.88f, hullY - 0.18f,
+            hullY + 0.24f, 0.295f, wood)
+        // metal hull band + rivets catching light
+        r.capsule(CgiVec(hx - 0.80f, hullY - 0.05f, 0.30f),
+            CgiVec(hx + 0.80f, hullY + 0.03f, 0.30f), 0.016f,
+            cgiShade(0xFF9AA2AE.toInt(), r.ambient), alpha = 170)
+        for (i in 0 until r.n(8)) {
+            r.disc(CgiVec(hx - 0.72f + i * 0.2f,
+                hullY - 0.04f + i * 0.01f, 0.31f), 0.014f,
+                0xFFD8DEE8.toInt(), alpha = 190)
+        }
         r.box(CgiVec(hx - 0.55f, hullY + 0.42f, 0f), 0.42f, 0.30f, 0.5f, woodDark)
         // mast + fluttering sail
         val mastTop = CgiVec(hx + 0.08f, hullY + 1.95f, 0f)
@@ -594,6 +966,24 @@ object CgiScenesPainter {
             CgiVec(hx - 0.55f - flutter, hullY + 0.70f, -0.02f),
             CgiVec(hx + 0.04f, hullY + 0.60f, -0.02f)
         ), cgiShade(0xFFEADFC8.toInt(), r.ambient))
+        // sail seams + cloth shading folds (v2.1)
+        for (i in 1..r.n(4)) {
+            val f = i / (r.n(4) + 1f)
+            r.capsule(CgiVec(hx + 0.13f, hullY + 0.55f + f * 1.25f, 0.045f),
+                CgiVec(hx + 0.13f + f * 0.58f + flutter * f,
+                    hullY + 0.58f + f * 0.55f, 0.045f),
+                0.009f, cgiShade(0xFFCBBFA4.toInt(), r.ambient), alpha = 165)
+        }
+        r.poly(listOf(
+            CgiVec(hx + 0.12f, hullY + 1.88f, 0.04f),
+            CgiVec(hx + 0.30f, hullY + 1.20f, 0.04f),
+            CgiVec(hx + 0.12f, hullY + 0.55f, 0.04f)
+        ), cgiShade(0xFFD8CCB2.toInt(), r.ambient), alpha = 110)
+        // rigging lines
+        r.capsule(mastTop, CgiVec(hx + 0.92f, hullY + 0.34f, 0.1f), 0.010f,
+            cgiShade(0xFF6B543A.toInt(), r.ambient), alpha = 180)
+        r.capsule(mastTop, CgiVec(hx - 0.92f, hullY + 0.28f, 0.1f), 0.010f,
+            cgiShade(0xFF6B543A.toInt(), r.ambient), alpha = 180)
         // flag
         val flagWave = 0.05f * sin(r.t * 6f)
         r.poly(listOf(
@@ -632,6 +1022,8 @@ object CgiScenesPainter {
             CgiVec(hx + 0.76f, hullY + 0.16f + roll, 0.25f),
             CgiVec(hx - 0.72f, hullY + 0.09f - roll, 0.25f)
         ), cgiShade(0xFFF0E6D2.toInt(), r.ambient))
+        woodTexture(r, hx - 0.70f, hx + 0.74f, hullY - 0.14f,
+            hullY + 0.20f, 0.265f, 0xFF8A5A33.toInt())
         // fisherman rowing: torso rocks, oar dips on the bob period
         val rock = 0.10f * sin(2f * PI.toFloat() * r.t / 1.6f + 0.5f)
         val seatY = hullY + 0.30f
@@ -695,6 +1087,26 @@ object CgiScenesPainter {
                 CgiVec(px, ph, -2.87f), CgiVec(px + 1.35f, 0.55f, -2.87f),
                 CgiVec(px + 0.15f, 0.55f, -2.87f)
             ), cgiShade(pc, r.ambient * 0.78f))
+            // rock strata + gullies + snow sparkle (v2.1)
+            for (k in 1..r.n(5)) {
+                val f = k / (r.n(5) + 1f)
+                val sy = 0.55f + (ph - 0.55f) * f
+                val half = 1.35f * (1f - f)
+                r.capsule(CgiVec(px - half * 0.92f, sy, -2.86f),
+                    CgiVec(px + half * 0.55f, sy - 0.07f, -2.86f),
+                    0.013f, cgiShade(pc, r.ambient * 0.66f), alpha = 145)
+            }
+            for (k in 0 until r.n(6)) {
+                val gx = px + (CgiQualityModel.hash01(k * 37 +
+                    (px * 10).toInt()) - 0.5f) * 0.5f
+                val gy = ph - 0.12f -
+                    CgiQualityModel.hash01(k * 53) * 0.42f
+                r.disc(CgiVec(gx, gy, -2.85f), 0.020f, 0xFFFFFFFF.toInt(),
+                    alpha = 200)
+            }
+            // mist collar at the peak base
+            r.disc(CgiVec(px, 0.78f, -2.84f), 0.85f, 0xFFE8EEF6.toInt(),
+                alpha = 52, ry = 0.30f)
         }
         // distant valley backdrop so no sky band shows under peaks
         r.poly(listOf(
@@ -737,6 +1149,18 @@ object CgiScenesPainter {
                 0.18f * sin(i * 2.7f)
             r.capsule(CgiVec(cxr, 0.04f, z), CgiVec(cxr, 0.04f, z + 0.35f),
                 0.022f, cgiShade(0xFFEAF6FC.toInt(), r.ambient), alpha = 200)
+        }
+        // river sky-reflection streaks + foam edges (v2.1)
+        for (i in 0 until r.np(14)) {
+            val f = CgiQualityModel.hash01(i * 43 + 2)
+            val z = -2.2f + f * 5.0f
+            val cxr = 0.55f * sin((z + 2.6f) / 5.6f * 4.2f) - 0.15f
+            val sway = 0.10f * sin(r.t * 3f + i * 2.1f)
+            r.capsule(CgiVec(cxr - 0.16f + sway, 0.045f, z),
+                CgiVec(cxr + 0.16f + sway, 0.045f, z), 0.016f,
+                if (r.plan.timeOfDay == CgiTimeOfDay.SUNSET)
+                    0xFFFFC46B.toInt() else 0xFFDFF2FA.toInt(),
+                alpha = 135)
         }
         // bank stones
         for (i in 0..7) {
@@ -831,7 +1255,30 @@ object CgiScenesPainter {
                         CgiVec(wx + 0.085f, wy + 0.11f, -1.48f),
                         CgiVec(wx - 0.085f, wy + 0.11f, -1.48f)
                     ), winColor)
+                    // frame + diagonal glass reflection (v2.1)
+                    r.capsule(CgiVec(wx, wy - 0.11f, -1.47f),
+                        CgiVec(wx, wy + 0.11f, -1.47f), 0.008f,
+                        cgiShade(bc, 0.55f), alpha = 180)
+                    r.capsule(CgiVec(wx - 0.06f, wy - 0.09f, -1.465f),
+                        CgiVec(wx + 0.02f, wy + 0.10f, -1.465f), 0.012f,
+                        0xFFFFFFFF.toInt(), alpha = 74)
                 }
+            }
+        }
+        // facade brick courses + grime at street level (v2.1)
+        for ((bx, bh, bc) in buildings) {
+            stoneTexture(r, bx - 0.44f, bx + 0.44f, 0.05f,
+                min(bh, 1.15f), -1.475f, bc, rows = 3)
+        }
+        // wet-road light reflections at dusk/night
+        if (r.plan.timeOfDay != CgiTimeOfDay.DAY) {
+            for (i in 0 until r.np(16)) {
+                val rx = -3.0f + CgiQualityModel.hash01(i * 41) * 6.0f
+                val rz = -0.7f + CgiQualityModel.hash01(i * 59) * 2.6f
+                r.capsule(CgiVec(rx, 0.04f, rz),
+                    CgiVec(rx + 0.05f * sin(r.t * 2f + i), 0.04f, rz + 0.42f),
+                    0.020f, if (i % 3 == 0) 0xFFFFC46B.toInt()
+                    else 0xFFBFD8F2.toInt(), alpha = 50)
             }
         }
         // sidewalk + road with moving dashes
@@ -922,6 +1369,19 @@ object CgiScenesPainter {
             CgiVec(x + dir * 0.18f * s, bodyY + 0.50f * s, z + 0.29f * s),
             CgiVec(x - dir * 0.36f * s, bodyY + 0.50f * s, z + 0.29f * s)
         ), cgiShade(0xFFBFE0F2.toInt(), max(0.7f, r.ambient)))
+        // paint highlight, door seams, handle, trim (v2.1)
+        r.capsule(CgiVec(x - dir * 0.72f * s, bodyY + 0.16f * s, z + 0.32f * s),
+            CgiVec(x + dir * 0.72f * s, bodyY + 0.16f * s, z + 0.32f * s),
+            0.028f * s, cgiMix(color, 0xFFFFFFFF.toInt(), 0.42f), alpha = 150)
+        r.capsule(CgiVec(x - dir * 0.30f * s, bodyY - 0.18f * s, z + 0.32f * s),
+            CgiVec(x - dir * 0.30f * s, bodyY + 0.20f * s, z + 0.32f * s),
+            0.011f * s, cgiShade(color, 0.62f), alpha = 190)
+        r.capsule(CgiVec(x + dir * 0.34f * s, bodyY - 0.18f * s, z + 0.32f * s),
+            CgiVec(x + dir * 0.34f * s, bodyY + 0.20f * s, z + 0.32f * s),
+            0.011f * s, cgiShade(color, 0.62f), alpha = 190)
+        r.capsule(CgiVec(x + dir * 0.12f * s, bodyY + 0.10f * s, z + 0.33f * s),
+            CgiVec(x + dir * 0.28f * s, bodyY + 0.10f * s, z + 0.33f * s),
+            0.014f * s, cgiShade(0xFFD8DEE8.toInt(), r.ambient))
         // driver head silhouette
         r.disc(CgiVec(x - dir * 0.05f * s, bodyY + 0.38f * s, z + 0.30f * s),
             0.10f * s, cgiShade(0xFF8A5A3A.toInt(), r.ambient))
@@ -945,6 +1405,16 @@ object CgiScenesPainter {
                 cgiShade(0xFF1E222A.toInt(), r.ambient))
             r.disc(CgiVec(wx, wy, z + 0.33f * s), 0.10f * s,
                 cgiShade(0xFFB8BEC8.toInt(), r.ambient))
+            // tire tread ticks + arch shade
+            for (k in 0 until r.n(8)) {
+                val ta = k * 6.283f / r.n(8) + dir * r.t * 7f
+                r.capsule(
+                    CgiVec(wx + 0.185f * s * cos(ta), wy + 0.185f * s * sin(ta),
+                        z + 0.335f * s),
+                    CgiVec(wx + 0.215f * s * cos(ta), wy + 0.215f * s * sin(ta),
+                        z + 0.335f * s),
+                    0.013f * s, cgiShade(0xFF3A4048.toInt(), r.ambient))
+            }
             val ang = dir * r.t * 7f
             for (k in 0..2) {
                 val a = ang + k * PI.toFloat() / 3f
@@ -1012,7 +1482,7 @@ object CgiScenesPainter {
             }
         }
         // grass tufts + flowers swaying
-        for (i in 0 until 26) {
+        for (i in 0 until r.np(40)) {
             val gx = -2.6f + (i * 37 % 100) / 100f * 5.2f
             val gz = -0.9f + (i * 53 % 100) / 100f * 2.4f
             val sway = 0.04f * sin(r.t * 2f + i * 1.9f)
@@ -1080,6 +1550,12 @@ object CgiScenesPainter {
                     0.035f * s, cgiShade(0xFFF6EFE0.toInt(), r.ambient))
             }
         }
+        furStrokes(r, x, bodyY + 0.05f * s, z + 0.20f * s, s, body)
+        // muscle shading on the shoulder + haunch
+        r.disc(CgiVec(x + 0.30f * s, bodyY - 0.02f * s, z + 0.17f * s),
+            0.13f * s, cgiShade(body, r.ambient * 0.88f), alpha = 110, ry = 1.2f)
+        r.disc(CgiVec(x - 0.32f * s, bodyY - 0.02f * s, z + 0.17f * s),
+            0.14f * s, cgiShade(body, r.ambient * 0.88f), alpha = 110, ry = 1.2f)
         // neck + head with ears / antlers / mane
         val headBob = 0.04f * s * sin(phase * 2f + 0.6f)
         val neckBase = CgiVec(x + 0.40f * s, bodyY + 0.08f * s, z)
@@ -1097,6 +1573,14 @@ object CgiScenesPainter {
             0xFF1A1410.toInt())
         r.disc(head + CgiVec(0.07f * s, 0.05f * s, 0.12f * s), 0.024f * s,
             0xFF1A1410.toInt())
+        r.disc(head + CgiVec(0.078f * s, 0.058f * s, 0.14f * s), 0.008f * s,
+            0xFFFFFFFF.toInt())
+        // nostril + mouth line
+        r.disc(head + CgiVec(0.245f * s, -0.035f * s, 0.09f * s), 0.012f * s,
+            0xFF1A1410.toInt())
+        r.capsule(head + CgiVec(0.16f * s, -0.11f * s, 0.08f * s),
+            head + CgiVec(0.26f * s, -0.10f * s, 0.08f * s), 0.009f * s,
+            cgiShade(body, r.ambient * 0.6f), alpha = 180)
         when (variant) {
             "deer" -> {
                 for (side in listOf(0.07f, -0.05f)) {
@@ -1170,6 +1654,20 @@ object CgiScenesPainter {
         dune(-2.8f, 0.55f, 0.75f, duneFar, 0.4f)
         dune(-1.7f, 0.28f, 0.55f, cgiShade(duneFar, 1.08f), 2.2f)
         ground(r, cgiShade(duneFar, 1.16f))
+        // v2.1 sand ripples: wind rows following the ground plane
+        for (row in 0 until r.n(9)) {
+            val rz = -1.5f + row * (3.6f / r.n(9))
+            for (i in 0 until r.n(7)) {
+                val rx = -3.4f + i * (6.8f / r.n(7)) +
+                    0.18f * sin(row * 1.7f + i)
+                r.capsule(CgiVec(rx, 0.025f, rz),
+                    CgiVec(rx + 0.42f, 0.025f, rz + 0.05f), 0.014f,
+                    cgiShade(duneFar, r.ambient * 0.86f), alpha = 130)
+                r.capsule(CgiVec(rx, 0.028f, rz + 0.045f),
+                    CgiVec(rx + 0.42f, 0.028f, rz + 0.095f), 0.010f,
+                    cgiShade(duneFar, r.ambient * 1.24f), alpha = 120)
+            }
+        }
         // wind-blown sand streaks near the ground
         for (i in 0 until 14) {
             val sx = -2.6f + ((i * 37 % 100) / 100f * 5.2f + r.t * 0.7f) % 5.2f
@@ -1246,6 +1744,18 @@ object CgiScenesPainter {
                 (-0.05f - abs(ang) * 0.16f) * s + sway, 0f)
             r.capsule(top, mid, 0.030f * s, cgiShade(0xFF3A8A4A.toInt(), r.ambient))
             r.capsule(mid, end, 0.022f * s, cgiShade(0xFF2E7D42.toInt(), r.ambient))
+            // frond leaflets (v2.1)
+            for (lf in 0 until r.n(5)) {
+                val f = 0.25f + lf * 0.16f
+                val px = mid.x + (end.x - mid.x) * f
+                val py = mid.y + (end.y - mid.y) * f
+                r.capsule(CgiVec(px, py, z),
+                    CgiVec(px + 0.10f * s, py - 0.13f * s, z), 0.010f * s,
+                    cgiShade(0xFF3A8A4A.toInt(), r.ambient), alpha = 170)
+                r.capsule(CgiVec(px, py, z),
+                    CgiVec(px - 0.10f * s, py - 0.13f * s, z), 0.010f * s,
+                    cgiShade(0xFF2E7D42.toInt(), r.ambient), alpha = 170)
+            }
         }
         r.disc(top + CgiVec(0.06f * s, -0.10f * s, 0.05f), 0.07f * s,
             cgiShade(0xFFD98A2B.toInt(), r.ambient))
@@ -1289,6 +1799,14 @@ object CgiScenesPainter {
             0.52f * s, 0.30f * s, 0.46f * s, blanket)
         r.box(CgiVec(x - 0.02f * s, bodyY + 0.48f * s, z),
             0.40f * s, 0.10f * s, 0.38f * s, cgiShade(blanket, 1.25f))
+        // blanket woven stripes + stitching (v2.1)
+        for (i in 0..2) {
+            val by = bodyY + (0.20f + i * 0.09f) * s
+            r.capsule(CgiVec(x - 0.26f * s, by, z + 0.24f * s),
+                CgiVec(x + 0.22f * s, by, z + 0.24f * s), 0.014f * s,
+                cgiShade(0xFFF6EFE0.toInt(), r.ambient), alpha = 170)
+        }
+        furStrokes(r, x, bodyY, z + 0.22f * s, s, 0xFFC49A62.toInt(), 10)
         for (i in 0..4) {
             val tx = x - 0.22f * s + i * 0.11f * s
             r.capsule(CgiVec(tx, bodyY + 0.16f * s, z + 0.24f * s),
@@ -1388,6 +1906,22 @@ object CgiScenesPainter {
             CgiVec(x - 0.62f, y + 0.30f + flap * 0.30f, z + 0.12f),
             CgiVec(x - 0.22f, y - 0.04f, z + 0.12f)
         ), white)
+        // feather arcs on wing + tail + breast shading (v2.1)
+        for (i in 0 until r.n(6)) {
+            val f = i / 6f
+            r.capsule(CgiVec(x - 0.02f - f * 0.34f,
+                y + 0.10f + f * (0.34f + flap * 0.30f), z + 0.16f),
+                CgiVec(x - 0.16f - f * 0.34f,
+                    y + 0.02f + f * (0.26f + flap * 0.26f), z + 0.16f),
+                0.011f, cgiShade(0xFFB9C0CC.toInt(), r.ambient), alpha = 180)
+        }
+        for (i in 0..2) {
+            r.capsule(CgiVec(x - 0.38f, y + 0.02f - i * 0.04f, z + 0.04f),
+                CgiVec(x - 0.72f, y + 0.08f - i * 0.07f, z + 0.04f),
+                0.010f, cgiShade(0xFFB9C0CC.toInt(), r.ambient), alpha = 170)
+        }
+        r.disc(CgiVec(x + 0.16f, y - 0.04f, z + 0.13f), 0.11f,
+            cgiShade(0xFFE4E8EE.toInt(), r.ambient), alpha = 130, ry = 0.85f)
         // little feet tucked
         r.capsule(CgiVec(x - 0.05f, y - 0.14f, z + 0.05f),
             CgiVec(x - 0.16f, y - 0.20f, z + 0.05f), 0.018f,
@@ -1435,6 +1969,18 @@ object CgiScenesPainter {
             r.disc(CgiVec(x - 0.12f - i * 0.24f, y + 0.09f, z + 0.16f), 0.052f,
                 cgiShade(0xFF3E6B8A.toInt(), r.ambient))
         }
+        // fuselage panel lines + rivets + metal sheen (v2.1)
+        for (i in 0 until r.n(6)) {
+            val px = x - 0.62f + i * 0.22f
+            r.capsule(CgiVec(px, y - 0.15f, z + 0.17f),
+                CgiVec(px, y + 0.17f, z + 0.17f), 0.009f,
+                cgiShade(0xFFB9AE98.toInt(), r.ambient), alpha = 170)
+            r.disc(CgiVec(px + 0.05f, y + 0.13f, z + 0.18f), 0.010f,
+                0xFF8A8F96.toInt(), alpha = 200)
+        }
+        r.capsule(CgiVec(x - 0.70f, y + 0.12f, z + 0.16f),
+            CgiVec(x + 0.62f, y + 0.16f, z + 0.16f), 0.026f,
+            0xFFFFFFFF.toInt(), alpha = 92)
         // spinning propeller (blur disc + blades)
         val propX = x + 0.88f
         r.disc(CgiVec(propX, y + 0.04f, z + 0.05f), 0.42f,
@@ -1473,12 +2019,10 @@ object CgiScenesPainter {
             r.box(CgiVec(-1.36f + i * 0.34f, 2.22f, -1.55f),
                 0.20f, 0.26f, 0.3f, stoneDark)
         }
-        // stone courses
-        for (row in 0..4) {
-            val y = 0.35f + row * 0.42f
-            r.capsule(CgiVec(-1.52f, y, -1.33f), CgiVec(1.52f, y, -1.33f),
-                0.014f, cgiShade(stoneDark, r.ambient * 0.9f))
-        }
+        // stone courses + v2.1 block tint/cracks/stains
+        stoneTexture(r, -1.44f, 1.44f, 0.06f, 2.05f, -1.335f, stone, rows = 6)
+        stoneTexture(r, -1.86f, -1.04f, 0.06f, 2.85f, -1.215f, stone, rows = 8)
+        stoneTexture(r, 1.04f, 1.86f, 0.06f, 2.85f, -1.215f, stone, rows = 8)
         // towers with cone roofs + flags
         for (tx in listOf(-1.45f, 1.45f)) {
             r.box(CgiVec(tx, 1.45f, -1.65f), 0.85f, 2.9f, 0.85f, stone)
@@ -1539,10 +2083,18 @@ object CgiScenesPainter {
                 CgiVec(edgeX, 1.22f, -1.30f),
                 CgiVec(hingeX, 1.30f, -1.30f)
             ), cgiShade(0xFF6B4A2C.toInt(), r.ambient))
+            // door wood grain + iron studs (v2.1)
+            woodTexture(r, min(hingeX, edgeX), max(hingeX, edgeX),
+                0.05f, 1.18f, -1.285f, 0xFF6B4A2C.toInt())
             for (band in 0..2) {
                 val by = 0.25f + band * 0.42f
                 r.capsule(CgiVec(hingeX, by, -1.28f), CgiVec(edgeX, by, -1.28f),
                     0.025f, cgiShade(0xFF3A3A42.toInt(), r.ambient))
+                for (st in 0 until r.n(4)) {
+                    val sx = hingeX + (edgeX - hingeX) * (st + 0.5f) / r.n(4)
+                    r.disc(CgiVec(sx, by, -1.265f), 0.016f,
+                        0xFFB8BEC8.toInt(), alpha = 210)
+                }
             }
         }
         // portcullis bars rise with the doors
@@ -1564,6 +2116,13 @@ object CgiScenesPainter {
                 CgiVec(bx + sway, 0.92f, -1.30f),
                 CgiVec(bx - 0.16f + sway, 1.15f, -1.30f)
             ), cgiShade(0xFF2E5E8A.toInt(), r.ambient))
+            // cloth folds + stitched border (v2.1)
+            for (f in 0..2) {
+                val fx = bx - 0.09f + f * 0.09f
+                r.capsule(CgiVec(fx, 2.02f, -1.285f),
+                    CgiVec(fx + sway, 1.02f, -1.285f), 0.013f,
+                    cgiShade(0xFF1E425E.toInt(), r.ambient), alpha = 165)
+            }
             r.disc(CgiVec(bx + sway * 0.5f, 1.62f, -1.28f), 0.09f,
                 cgiShade(0xFFF2C44A.toInt(), r.ambient))
         }
@@ -1572,6 +2131,9 @@ object CgiScenesPainter {
             r.capsule(CgiVec(tx, 0.85f, -1.15f), CgiVec(tx, 1.25f, -1.15f), 0.03f,
                 cgiShade(0xFF5E3820.toInt(), r.ambient))
             val flick = 0.85f + 0.15f * sin(r.t * 11f + tx * 7f)
+            // pulsing torch glow washing the stone (v2.1)
+            r.disc(CgiVec(tx, 1.42f, -1.20f), 0.42f * flick,
+                0xFFFF9A2A.toInt(), alpha = 52, ry = 1.25f)
             r.disc(CgiVec(tx, 1.38f, -1.15f), 0.11f * flick, 0xFFFF9A2A.toInt(),
                 alpha = 200, ry = 1.35f)
             r.disc(CgiVec(tx, 1.40f, -1.14f), 0.055f * flick, 0xFFFFE08A.toInt(),
@@ -1618,6 +2180,13 @@ object CgiScenesPainter {
                 CgiVec(hx + 0.02f, 0.82f, 1.02f), CgiVec(hx - 0.13f, 0.62f, 1.02f),
                 CgiVec(hx - 0.28f, 0.82f, 1.02f)
             ), cgiShade(0xFFB03A2A.toInt(), r.ambient))
+            // shield rim light + scratches (v2.1)
+            r.capsule(CgiVec(hx - 0.27f, 1.26f, 1.05f),
+                CgiVec(hx + 0.01f, 1.26f, 1.05f), 0.014f,
+                0xFFF2D98A.toInt(), alpha = 190)
+            r.capsule(CgiVec(hx - 0.22f, 0.95f, 1.05f),
+                CgiVec(hx - 0.08f, 1.12f, 1.05f), 0.008f,
+                0xFFD8DEE8.toInt(), alpha = 150)
             r.disc(CgiVec(hx - 0.13f, 1.05f, 1.04f), 0.07f,
                 cgiShade(0xFFF2C44A.toInt(), r.ambient))
         }
