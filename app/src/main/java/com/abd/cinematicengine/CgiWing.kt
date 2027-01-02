@@ -331,7 +331,7 @@ object CgiWing {
         val t = timeSec.coerceIn(0f, plan.durationSec)
         val first = contacts.first()
         val last = contacts.last()
-        if (t <= first) {
+        if (t < first) {
             val k = if (first <= 0f) 1f else (t / first).coerceIn(0f, 1f)
             return BAKED_CONTACTS[0] * k
         }
