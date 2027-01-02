@@ -778,7 +778,7 @@ private fun AppRoot(
                     fontSize = 17.sp, modifier = Modifier.weight(1f))
                 Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                     .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                    Text("الإصدار 2.2", color = Color(0xFF141414),
+                    Text("الإصدار 2.3", color = Color(0xFF141414),
                         fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
@@ -1078,14 +1078,14 @@ private fun CreateScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 2.2", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("الإصدار 2.3", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(
-            "الإصدار 2.2: قفزة واقعية «🎥 جناح CGI» — الحدّاد طبقات " +
-                "مخبوزة من مشهدنا الأصلي Blender نفسه (61 وضعية " +
-                "متزامنة الضربات والصوت والشرر)، وباقي المشاهد " +
-                "إضاءة متعددة المصادر وظل تلامس وضباب عمق أعمق، " +
+            "الإصدار 2.3: تعميم الطبقات المخبوزة «🎥 جناح CGI» — " +
+                "الحدّاد والقلعة والبحر والحمامة والصحراء والجبل " +
+                "والغابة والمدينة طبقات مخبوزة من مشاهد Blender " +
+                "أصلية، والمتغيرات غير المخبوزة إجرائية وموسومة، " +
                 "وثلاثة أوضاع: معاينة سريعة 720×1280، وجودة عالية " +
                 "1080×1920، وجودة قصوى 1440×2560 أبطأ بالخلفية مع " +
                 "تقدير زمن. أقرب بكثير للأصلي، ومش رندر Blender " +

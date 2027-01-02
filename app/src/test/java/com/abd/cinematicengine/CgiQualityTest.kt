@@ -128,7 +128,7 @@ class CgiQualityTest {
     @Test fun honestLimitNamesCloserNotEqual() {
         assertTrue(CgiWing.HONEST_AR.contains("مش مساوٍ"))
         assertTrue(CgiWing.HONEST_AR.contains("مش فوتوغرافي"))
-        assertTrue(CgiWing.HONEST_AR.contains("2.2"))
+        assertTrue(CgiWing.HONEST_AR.contains("2.3"))
         assertTrue(CgiWing.HONEST_AR.contains("طبقات مخبوزة"))
         assertEquals("جودة قصوى", CgiQuality.MAX.ar)
         assertEquals(1440, CgiQuality.MAX.exportW)

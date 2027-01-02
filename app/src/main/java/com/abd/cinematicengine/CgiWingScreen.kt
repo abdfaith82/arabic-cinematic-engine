@@ -102,7 +102,7 @@ fun CgiWingScreen(
     clearNotification: () -> Unit
 ) {
     val context = LocalContext.current
-    remember { CgiBaked.init(context); true }
+    remember { CgiBaked.init(context); CgiBakedScenes.init(context); true }
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("engine", Context.MODE_PRIVATE) }
     val savedDraft = remember { CgiWing.deserialize(prefs.getString("cgiDraft", "")) }

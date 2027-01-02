@@ -118,4 +118,19 @@ class CgiWingTest {
         assertTrue(CgiWing.HONEST_AR.contains("مش فوتوغرافي"))
         assertTrue(CgiWing.HONEST_AR.contains("Blender"))
     }
+
+    @Test fun bakedScenesAreLabelledAndProceduralVariantsHonest() {
+        for (scene in CgiScene.values()) {
+            val plan = CgiWing.parse(scene.exampleAr)
+            assertTrue(scene.name, CgiWing.bakedSourceAr(plan) != null)
+            assertTrue(plan.understoodAr().contains("مصدر المشهد"))
+        }
+        val boat = CgiPlan(scene = CgiScene.SEA, variant = "boat")
+        assertEquals(null, CgiWing.bakedSourceAr(boat))
+        assertTrue(CgiWing.sourceAr(boat).contains("إجرائي"))
+        val plane = CgiPlan(scene = CgiScene.SKY, variant = "plane")
+        assertEquals(null, CgiWing.bakedSourceAr(plane))
+        val fox = CgiPlan(scene = CgiScene.FOREST, variant = "fox")
+        assertEquals(null, CgiWing.bakedSourceAr(fox))
+    }
 }

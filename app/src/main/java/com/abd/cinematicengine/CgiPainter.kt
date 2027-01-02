@@ -51,7 +51,10 @@ object CgiPainter {
         // Scene library: the forge below; every other scene draws
         // through the same rasterizer family at the same quality.
         if (plan.scene != CgiScene.FORGE) {
-            CgiScenesPainter.draw(canvas, w, h, plan, timeSec, quality)
+            // baked scene layers first; procedural stays the fallback
+            if (!CgiBakedScenes.draw(canvas, w, h, plan, timeSec)) {
+                CgiScenesPainter.draw(canvas, w, h, plan, timeSec, quality)
+            }
             return
         }
         // v2.2 leap: baked layers from our own Blender final;
@@ -783,7 +786,7 @@ object CgiPainter {
 
 /** Live animated preview; same painter as the MP4 export. */
 class CgiPreviewView(context: Context) : View(context) {
-    init { CgiBaked.init(context) }
+    init { CgiBaked.init(context); CgiBakedScenes.init(context) }
     var plan: CgiPlan = CgiWing.parse(CgiWing.EXAMPLE_AR)
     var timeSec: Float = 0f
     var quality: CgiQuality = CgiQuality.FAST
