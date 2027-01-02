@@ -145,7 +145,7 @@ class CgiQualityTest {
                 val expected = when {
                     i == contacts.size - 1 && plan.inspect ->
                         CgiWing.BAKED_CONTACTS[4]
-                    i < 5 -> CgiWing.BAKED_CONTACTS[i]
+                    i < 4 -> CgiWing.BAKED_CONTACTS[i]
                     else -> CgiWing.BAKED_CONTACTS[i % 4]
                 }
                 // last contact maps to its own baked cycle start
