@@ -14,7 +14,7 @@ import kotlin.math.abs
 class CgiQualityTest {
 
     @Test fun twoExplicitQualityModes() {
-        assertEquals(2, CgiQuality.values().size)
+        assertEquals(3, CgiQuality.values().size)
         assertEquals("معاينة سريعة", CgiQuality.FAST.ar)
         assertEquals(720, CgiQuality.FAST.exportW)
         assertEquals(1280, CgiQuality.FAST.exportH)
@@ -128,6 +128,45 @@ class CgiQualityTest {
     @Test fun honestLimitNamesCloserNotEqual() {
         assertTrue(CgiWing.HONEST_AR.contains("مش مساوٍ"))
         assertTrue(CgiWing.HONEST_AR.contains("مش فوتوغرافي"))
-        assertTrue(CgiWing.HONEST_AR.contains("2.1"))
+        assertTrue(CgiWing.HONEST_AR.contains("2.2"))
+        assertTrue(CgiWing.HONEST_AR.contains("طبقات مخبوزة"))
+        assertEquals("جودة قصوى", CgiQuality.MAX.ar)
+        assertEquals(1440, CgiQuality.MAX.exportW)
+        assertEquals(2560, CgiQuality.MAX.exportH)
+    }
+
+    @Test fun bakedWarpLandsEveryContactOnBakedContact() {
+        for (strikes in listOf(1, 3, 5, 8, 12)) {
+            val plan = CgiWing.parse(CgiWing.EXAMPLE_AR)
+                .copy(strikes = strikes, durationSec = 8f)
+            val contacts = CgiWing.contactTimes(plan)
+            contacts.forEachIndexed { i, c ->
+                val baked = CgiWing.bakedTimeSec(plan, c)
+                val expected = when {
+                    i == contacts.size - 1 && plan.inspect ->
+                        CgiWing.BAKED_CONTACTS[4]
+                    i < 5 -> CgiWing.BAKED_CONTACTS[i]
+                    else -> CgiWing.BAKED_CONTACTS[i % 4]
+                }
+                // last contact maps to its own baked cycle start
+                if (i < contacts.size - 1 || strikes <= 5) {
+                    assertEquals("strikes=$strikes i=$i",
+                        expected, baked, 0.02f)
+                }
+            }
+            assertEquals(0f, CgiWing.bakedTimeSec(plan, 0f), 0.001f)
+            val end = CgiWing.bakedTimeSec(plan, plan.durationSec)
+            assertTrue(end in 4.4f..5.01f)
+            // monotonic inside the strike span for the default five
+            if (strikes == 5) {
+                var prev = -1f
+                var t = 0f
+                while (t <= plan.durationSec) {
+                    val b = CgiWing.bakedTimeSec(plan, t)
+                    assertTrue("monotonic t=$t", b >= prev - 0.001f)
+                    prev = b; t += 0.1f
+                }
+            }
+        }
     }
 }

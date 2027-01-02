@@ -102,6 +102,7 @@ fun CgiWingScreen(
     clearNotification: () -> Unit
 ) {
     val context = LocalContext.current
+    remember { CgiBaked.init(context); true }
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("engine", Context.MODE_PRIVATE) }
     val savedDraft = remember { CgiWing.deserialize(prefs.getString("cgiDraft", "")) }
@@ -247,7 +248,7 @@ fun CgiWingScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 2.1", color = Color(0xFF141414),
+                Text("الإصدار 2.2", color = Color(0xFF141414),
                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
@@ -481,22 +482,34 @@ fun CgiWingScreen(
                         FilterChip(selected = quality == q,
                             onClick = { quality = q },
                             label = { Text(
-                                if (q == CgiQuality.FAST)
-                                    "⚡ معاينة سريعة — تصدير 720×1280"
-                                else "🎞️ جودة عالية — تصدير 1080×1920"
+                                when (q) {
+                                    CgiQuality.FAST ->
+                                        "⚡ معاينة سريعة 720×1280"
+                                    CgiQuality.HIGH ->
+                                        "🎞️ جودة عالية 1080×1920"
+                                    CgiQuality.MAX ->
+                                        "🏆 جودة قصوى 1440×2560"
+                                }
                             ) })
                     }
                 }
                 Text(
-                    if (quality == CgiQuality.FAST)
-                        "المعاينة سريعة والتصدير العادي 720×1280 بـ24 " +
-                            "إطاراً بالثانية — الأسرع على الهاتف."
-                    else
-                        "المعاينة بتضل سريعة، والتصدير جودة عالية " +
-                            "1080×1920 أبطأ بالخلفية: خامات أكثف، " +
-                            "جسيمات أكثر، ظلال أدق وتنعيم أعلى. " +
-                            "مش مساوٍ لرندر Blender الأصلي، بس أقرب " +
-                            "منه بالخامات والإضاءة والتدرج اللوني.",
+                    when (quality) {
+                        CgiQuality.FAST ->
+                            "المعاينة سريعة والتصدير العادي 720×1280 " +
+                                "بـ24 إطاراً بالثانية — الأسرع."
+                        CgiQuality.HIGH ->
+                            "المعاينة بتضل سريعة، والتصدير جودة " +
+                                "عالية 1080×1920 أبطأ بالخلفية: " +
+                                "خامات أكثف وظلال أدق."
+                        CgiQuality.MAX ->
+                            "المعاينة بتضل سريعة، والتصدير جودة " +
+                                "قصوى 1440×2560 أبطأ وضع بالخلفية: " +
+                                "أكثف خامات وجسيمات وأدق ظلال. " +
+                                "الحدّاد طبقات مخبوزة من الأصلي، " +
+                                "وباقي المشاهد إجرائية أقرب، ومش " +
+                                "مساواة لرندر Blender حيّ."
+                    },
                     color = Color(0xFFA8B2CD), fontSize = 14.sp
                 )
                 val estimate = CgiQualityModel.estimate(

@@ -54,6 +54,9 @@ object CgiPainter {
             CgiScenesPainter.draw(canvas, w, h, plan, timeSec, quality)
             return
         }
+        // v2.2 leap: baked layers from our own Blender final;
+        // the procedural forge below stays as the honest fallback.
+        if (CgiBaked.draw(canvas, w, h, plan, timeSec, quality)) return
         val pose = CgiWing.poseAt(plan, timeSec)
         val t = timeSec
         val progress = (t / max(0.1f, plan.durationSec)).coerceIn(0f, 1f)
@@ -780,6 +783,7 @@ object CgiPainter {
 
 /** Live animated preview; same painter as the MP4 export. */
 class CgiPreviewView(context: Context) : View(context) {
+    init { CgiBaked.init(context) }
     var plan: CgiPlan = CgiWing.parse(CgiWing.EXAMPLE_AR)
     var timeSec: Float = 0f
     var quality: CgiQuality = CgiQuality.FAST

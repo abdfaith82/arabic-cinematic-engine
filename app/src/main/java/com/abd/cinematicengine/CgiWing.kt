@@ -58,7 +58,8 @@ enum class CgiQuality(
     val encoderMsPerFrame: Float
 ) {
     FAST("معاينة سريعة", 720, 1280, 1.0f, 1.0f, 3, 7, 1.0f, 7, 6f),
-    HIGH("جودة عالية", 1080, 1920, 2.2f, 1.8f, 5, 10, 1.9f, 14, 14f);
+    HIGH("جودة عالية", 1080, 1920, 2.2f, 1.8f, 5, 10, 1.9f, 14, 14f),
+    MAX("جودة قصوى", 1440, 2560, 3.4f, 2.6f, 7, 12, 3.1f, 20, 22f);
 
     val exportLabelAr: String get() = "$exportW×$exportH"
     fun scaledCount(base: Int): Int =
@@ -195,15 +196,25 @@ object CgiWing {
     const val WING_AR = "🎥 جناح CGI — مشاهد بالوصف"
     const val EXAMPLE_AR = "حدّاد يضرب الحديد خمس ضربات والشرر يتطاير ثم يفحصه"
     const val HONEST_AR =
-        "هيدا CGI فوري خفيف على تلفونك، أخف من رندر Blender النهائي " +
-            "اللي أخد ساعات على جهاز نهى، ومش فوتوغرافي ومش مساوٍ " +
-            "للأصلي. بالإصدار 2.1 قرّبنا الخامات والإضاءة والظلال " +
-            "والتدرج اللوني من الأصلي أكثر، وضلّت المشاهد من مكتبة " +
-            "أصلية ثابتة بالوصف (حدّاد، بحر، جبل ووادٍ، مدينة، غابة، " +
-            "صحراء، سماء، قلعة) مش توليد حر كامل: وصفك بيختار المشهد " +
-            "وعناصره وكاميرته ووقته وطقسه. محرك ثلاثي الأبعاد أصلي " +
-            "بالكود (راستر 3D برمجي على Canvas) بلا أصول خارجية وبلا " +
-            "حساب، والمحلّل محلي بقواعد صريحة مش LLM."
+        "قفزة واقعية بالإصدار 2.2: مشهد الحدّاد صار طبقات مخبوزة " +
+            "من مشهدنا الأصلي نفسه اللي اعتمدته (رندر Blender " +
+            "النهائي): 61 وضعية مخبوزة جوّا التطبيق بتنعاد بمزج " +
+            "ناعم وبتتزامن ضرباتها مع عدد ضرباتك وصوتها وشررها، " +
+            "والكاميرا قصّ وتقريب من نفس الصورة مش زاوية جديدة، " +
+            "والوقت والطقس تدرّج فوقها. هيك الحدّاد أقرب بكثير " +
+            "للأصلي، بس مش رندر Blender حيّ ومش فوتوغرافي: " +
+            "الصورة مضغوطة والحركة 12 وضعية بالثانية ممزوجة. " +
+            "المشاهد السبعة الباقية (بحر، جبل ووادٍ، مدينة، " +
+            "غابة، صحراء، سماء، قلعة) ضلّت إجرائية بالكود مع " +
+            "إضاءة متعددة المصادر وظل تلامس وضباب عمق أعمق. " +
+            "ثلاثة أوضاع صريحة: «معاينة سريعة» 720×1280، " +
+            "و«جودة عالية» 1080×1920، و«جودة قصوى» 1440×2560 " +
+            "بخامات وجسيمات أكثف وتصدير أبطأ بالخلفية، مع " +
+            "تقدير وقت قبل ما تبدأ والمعاينة بتضل سريعة دايماً. " +
+            "مكتبة أصلية ثابتة بالوصف مش توليد حر كامل: " +
+            "المحلّل محلي بقواعد صريحة مش LLM، وإذا وصفك ما " +
+            "طابق بيقلك بصراحة شو فهم وأقرب مشهد اختاره. بلا " +
+            "أصول خارجية وبلا حساب."
     const val INTRO_SEC = 0.35f
 
     private val numberWords = listOf(
@@ -300,6 +311,48 @@ object CgiWing {
     const val CONTACT_PHASE = 0.62f
 
     fun inspectStart(plan: CgiPlan): Float = INTRO_SEC + strikeSpan(plan)
+
+    // ---------- baked blacksmith time-warp (قفزة الواقعية) ----------
+    // Contact instants inside the baked Blender final (frames
+    // 15/39/63/87/111 at 24fps), seconds from its start.
+    val BAKED_CONTACTS = listOf(14f, 38f, 62f, 86f, 110f).map { it / 24f }
+    const val BAKED_DURATION_SEC = 5f
+
+    /**
+     * Map plan time onto baked-original time so every plan contact
+     * lands exactly on a baked contact (sound/sparks stay synced for
+     * any strike count). Fewer strikes use the first baked cycles
+     * then the inspection tail; more strikes reuse cycles 1-4.
+     * Pure logic, JVM-tested.
+     */
+    fun bakedTimeSec(plan: CgiPlan, timeSec: Float): Float {
+        val contacts = contactTimes(plan)
+        if (contacts.isEmpty()) return 0f
+        val t = timeSec.coerceIn(0f, plan.durationSec)
+        val first = contacts.first()
+        val last = contacts.last()
+        if (t <= first) {
+            val k = if (first <= 0f) 1f else (t / first).coerceIn(0f, 1f)
+            return BAKED_CONTACTS[0] * k
+        }
+        if (t >= last) {
+            val tail = max(0.1f, plan.durationSec - last)
+            val k = ((t - last) / tail).coerceIn(0f, 1f)
+            return if (plan.inspect) {
+                BAKED_CONTACTS[4] + (BAKED_DURATION_SEC - BAKED_CONTACTS[4]) * k
+            } else {
+                val from = BAKED_CONTACTS[(plan.strikes - 1).coerceIn(0, 4)]
+                from + min(0.32f, BAKED_DURATION_SEC - from) * k
+            }
+        }
+        var i = 0
+        while (i < contacts.size - 2 && t >= contacts[i + 1]) i++
+        val span = max(0.01f, contacts[i + 1] - contacts[i])
+        val k = ((t - contacts[i]) / span).coerceIn(0f, 1f)
+        val cycle = i % 4
+        return BAKED_CONTACTS[cycle] +
+            (BAKED_CONTACTS[cycle + 1] - BAKED_CONTACTS[cycle]) * k
+    }
 
     // ---------- pose: whole-body strike chain ----------
 

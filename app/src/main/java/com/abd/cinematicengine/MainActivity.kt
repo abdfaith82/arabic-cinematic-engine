@@ -778,7 +778,7 @@ private fun AppRoot(
                     fontSize = 17.sp, modifier = Modifier.weight(1f))
                 Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                     .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                    Text("الإصدار 2.1", color = Color(0xFF141414),
+                    Text("الإصدار 2.2", color = Color(0xFF141414),
                         fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
@@ -1078,18 +1078,19 @@ private fun CreateScreen(
                 modifier = Modifier.weight(1f))
             Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFB020))
                 .padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text("الإصدار 2.1", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("الإصدار 2.2", color = Color(0xFF141414), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
         Text(
-            "الإصدار 2.1: جولة واقعية «🎥 جناح CGI» — خامات إجرائية أعمق " +
-                "وإضاءة اتجاهية وظلال متعددة الطبقات وانعكاسات وضباب " +
-                "وتدرج لوني سينمائي بكل المشاهد الثمانية والحدّاد أولاً، " +
-                "ووضعان صريحان: معاينة سريعة بتصدير 720×1280، وجودة " +
-                "عالية أبطأ بالخلفية 1080×1920 مع تقدير زمن قبل التصدير. " +
-                "أقرب للأصلي Blender بالخامات والإضاءة، ومش مساوٍ إله " +
-                "ومش فوتوغرافي. وجناح البناء بالكود ومهارات الفيديو " +
-                "والمؤثرات بعدها موجودة متل ما هي.",
+            "الإصدار 2.2: قفزة واقعية «🎥 جناح CGI» — الحدّاد طبقات " +
+                "مخبوزة من مشهدنا الأصلي Blender نفسه (61 وضعية " +
+                "متزامنة الضربات والصوت والشرر)، وباقي المشاهد " +
+                "إضاءة متعددة المصادر وظل تلامس وضباب عمق أعمق، " +
+                "وثلاثة أوضاع: معاينة سريعة 720×1280، وجودة عالية " +
+                "1080×1920، وجودة قصوى 1440×2560 أبطأ بالخلفية مع " +
+                "تقدير زمن. أقرب بكثير للأصلي، ومش رندر Blender " +
+                "حيّ ومش فوتوغرافي. وجناح البناء بالكود ومهارات " +
+                "الفيديو والمؤثرات بعدها موجودة متل ما هي.",
             color = Color(0xFFA8B2CD), fontSize = 15.sp
         )
         Button(onClick = onOpenCgi, modifier = Modifier.fillMaxWidth()) {

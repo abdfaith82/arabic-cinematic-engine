@@ -101,6 +101,35 @@ internal fun cgiCinematicFinish(
         canvas.drawRect(gx, gy, gx + cell, gy + cell, paint)
     }
     paint.alpha = 255
+    // v2.2 multi-source light: scene key + opposite rim + floor AO
+    val keyX = when (plan.scene) {
+        CgiScene.SEA, CgiScene.SKY -> 0.72f
+        CgiScene.CITY, CgiScene.CASTLE -> 0.24f
+        else -> 0.66f
+    }
+    val keyAlpha = when (plan.timeOfDay) {
+        CgiTimeOfDay.DAY -> 34
+        CgiTimeOfDay.SUNSET -> 48
+        CgiTimeOfDay.NIGHT -> 26
+    }
+    paint.shader = android.graphics.RadialGradient(
+        w * keyX, h * 0.20f, w * 0.95f,
+        Color.argb(keyAlpha, 255, 196, 120), Color.TRANSPARENT,
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = android.graphics.RadialGradient(
+        w * (1f - keyX), h * 0.42f, w * 0.80f,
+        Color.argb(24, 130, 170, 230), Color.TRANSPARENT,
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = LinearGradient(
+        0f, h * 0.80f, 0f, h,
+        Color.TRANSPARENT, Color.argb(58, 0, 0, 0),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, h * 0.80f, w, h, paint)
     // vignette
     paint.shader = android.graphics.RadialGradient(
         w / 2f, h / 2f, h * 0.70f,
