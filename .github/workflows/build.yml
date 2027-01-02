@@ -55,12 +55,12 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Name the APK after the app
-        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v2.2.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Arabic-Cinematic-Engine-v2.3.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Arabic-Cinematic-Engine
-          path: Arabic-Cinematic-Engine-v2.2.apk
+          path: Arabic-Cinematic-Engine-v2.3.apk
           if-no-files-found: error
 
       - name: Publish release with direct download link
@@ -68,10 +68,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v2.2 Arabic-Cinematic-Engine-v2.2.apk \
-            --title "محرك الوثائقي العربي v2.2" \
-            --notes "الإصدار 2.2 قفزة واقعية جناح CGI: الحدّاد طبقات مخبوزة من مشهدنا الأصلي Blender المعتمد (61 وضعية متزامنة الضربات والصوت والشرر، كاميرا قص وتقريب، تدرج وقت وطقس)، وباقي المشاهد السبعة إضاءة متعددة المصادر وظل تلامس وضباب عمق أعمق. ثلاثة أوضاع: معاينة سريعة 720×1280، جودة عالية 1080×1920، جودة قصوى 1440×2560 أبطأ بالخلفية مع تقدير وقت. أقرب بكثير للأصلي بالحدّاد، ومش رندر Blender حي ومش فوتوغرافي. شارة 2.2 فوق، رجوع داخل التطبيق، تصدير خلفية وإرشاد بطارية وحارس أسود/صامت. إشعارات بناء وفحص Gitleaks بالـworkflow." \
-            || gh release upload v2.2 Arabic-Cinematic-Engine-v2.2.apk --clobber
+          gh release create v2.3 Arabic-Cinematic-Engine-v2.3.apk \
+            --title "محرك الوثائقي العربي v2.3" \
+            --notes "الإصدار 2.3 تعميم الطبقات المخبوزة على المشاهد الثمانية: حداد 61 وضعية من الأصلي المعتمد، وقلعة وبحر وسفينة وحمامة وصحراء وقافلة وجبل وغابة ومدينة 49 وضعية لكل مشهد من مشاهد Blender أصلية بنيناها، مزج بين الوضعيات، الوصف يتحكم بالحدث والكاميرا قص وتقريب والوقت والطقس تدرج، صوت متزامن بالكود. المتغيرات غير المخبوزة (قارب وطائرة وشلال وثعلب وجمل مفرد) تبقى رسم إجرائي و«شو فهمت» يسمي مصدر كل مشهد. أقرب بكثير، مش رندر Blender حي ومش فوتوغرافي. ثلاثة أوضاع جودة وقصوى 1440×2560. شارة 2.3 فوق، رجوع داخل التطبيق، تصدير خلفية وإرشاد بطارية وحارس أسود/صامت." \
+            || gh release upload v2.3 Arabic-Cinematic-Engine-v2.3.apk --clobber
 
       - name: إشعار بناء «إشعارات عبد»
         if: always()
